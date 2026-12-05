@@ -79,10 +79,23 @@ buildings = {
        "population": 0,
         "pollution": 0,
         "color": (65, 70, 80)
+    },
+    "Supermarket": {
+        "cost": 250,
+        "population": 0,
+        "pollution": 3,
+        "color": (230, 190, 70)
     }
 }
 
 selected_building = "House"
+# Economy Settings
+TAX_INTERVAL = 10000
+TAX_PER_CUSTOMER = 1
+CUSTOMERS_PER_SUPERMARKET = 50
+
+last_tax_time = pygame.time.get_ticks()
+tax_collected = 0
 
 city_grid = [
     [None for col in range(GRID_COLS)]
@@ -115,8 +128,15 @@ while running:
 
             elif event.key == pygame.K_4:
                 selected_building = "Solar Farm"
+
             elif event.key == pygame.K_5:
                 selected_building = "Road"
+
+            elif event.key == pygame.K_6:
+                selected_building = "Supermarket"
+
+            elif event.key == pygame.K_0:
+                selected_building = "Delete"
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
 
@@ -141,7 +161,23 @@ while running:
 
                 if 0 <= col < GRID_COLS and 0 <= row < GRID_ROWS:
 
-                    if city_grid[row][col] is None:
+                    existing_building = city_grid[row][col]
+
+                    if selected_building == "Delete":
+
+                        if existing_building is not None:
+
+                            building = buildings[existing_building]
+
+                            if game_mode == "normal":
+                                money += building["cost"] // 2
+
+                            population -= building["population"]
+                            pollution -= building["pollution"]
+
+                            city_grid[row][col] = None
+
+                    elif existing_building is None:
 
                         building = buildings[selected_building]
                         cost = building["cost"]
@@ -155,6 +191,26 @@ while running:
 
                             population += building["population"]
                             pollution += building["pollution"]
+     # Tax Collection
+    current_time = pygame.time.get_ticks()
+
+    if current_time - last_tax_time >= TAX_INTERVAL:
+
+        supermarket_count = sum(
+            row.count("Supermarket") for row in city_grid
+        )
+
+        customers = min(
+            population,
+            supermarket_count * CUSTOMERS_PER_SUPERMARKET
+        )
+
+        tax_collected = customers * TAX_PER_CUSTOMER
+
+        if game_mode == "normal":
+            money += tax_collected
+
+        last_tax_time = current_time
 
     screen.fill(BACKGROUND)
 
@@ -237,10 +293,16 @@ while running:
         screen.blit(pollution_text, (700, 105))
 
         menu_text = small_font.render(
-            "BUILD: 1 House | 2 Park | 3 Factory | 4 Solar | 5 Road",
+            "1 House | 2 Park | 3 Factory | 4 Solar | 5 Road",
             True, WHITE
         )
         screen.blit(menu_text, (210, 610))
+
+        menu_text2 = small_font.render(
+            "6 Supermarket | 0 Delete",
+            True, WHITE
+        )
+        screen.blit(menu_text2, (210, 630))
 
         selected_text = small_font.render(
             f"Selected: {selected_building}", True, GREEN
