@@ -68,7 +68,9 @@ buildings = {
     "Supermarket": {"cost": 250, "population": 0, "pollution": 3, "jobs": 10, "energy": -10, "water": 5, "color": (230, 190, 70)},
     "Water Treatment Plant": {"cost": 250, "population": 0, "pollution": 2, "jobs": 5, "energy": -10, "water": 2, "color": (80, 190, 210)},
     "Hydroelectric Plant": {"cost": 300, "population": 0, "pollution": 0, "jobs": 8, "energy": 0, "water": 0, "color": (100, 150, 220)},
+    "Recycling Centre": {"cost": 350, "population": 0, "pollution": 0, "jobs": 12, "energy": -8, "water": 3, "waste_capacity": 30, "color": (70, 190, 130)},
     "Bus Stop": {"cost": 100, "population": 0, "pollution": 0, "jobs": 0, "energy": 0, "water": 0, "color": (245, 175, 40)}
+
 }
 
 # Keyboard Mapping
@@ -82,7 +84,8 @@ KEY_TO_TOOL = {
     pygame.K_KP4: "Solar Farm", pygame.K_KP5: "Road",
     pygame.K_KP6: "Supermarket", pygame.K_KP7: "Water Block",
     pygame.K_KP8: "Dam Wall", pygame.K_KP9: "Hydroelectric Plant",
-    pygame.K_KP0: "Delete"
+    pygame.K_KP0: "Delete",
+    pygame.K_c: "Recycling Centre",
 }
 selected_building = "House"
 tool_message = "Selected tool: House"
@@ -109,6 +112,17 @@ pollution = 0
 city_grid = []
 water_grid = []
 dam_grid = []
+
+# Waste Management System
+waste_accumulated = 0.0
+total_waste_generated = 0.0
+total_waste_processed = 0.0
+waste_timer = 0.0
+WASTE_UPDATE_INTERVAL = 10.0
+WASTE_PER_CITIZEN = 0.01
+FACTORY_WASTE = 5.0
+SUPERMARKET_WASTE = 3.0
+
 
 # Water Costs
 WATER_BLOCK_COST = 20
@@ -477,20 +491,68 @@ def deploy_bus():
     print(f"Bus {bus['id']} deployed independently!", flush=True)
     return True
 
-
 def update_buses(delta_time):
     global money, bus_trips
 
-    # Work on a copy so each bus updates independently and safely.
+    def get_traffic_factor(row, col, active_bus):
+        traffic_pressure = 0
+        nearby_roads = 0
+
+        # Examine the surrounding 3x3 area.
+        for r in range(max(0, int(row) - 1), min(GRID_ROWS, int(row) + 2)):
+            for c in range(max(0, int(col) - 1), min(GRID_COLS, int(col) + 2)):
+                building = city_grid[r][c]
+
+                if building == "House":
+                    traffic_pressure += 1
+
+                elif building == "Factory":
+                    traffic_pressure += 2.5
+
+                elif building == "Supermarket":
+                    traffic_pressure += 1.5
+
+                elif building == "Road" and (r, c) != (int(row), int(col)):
+                    nearby_roads += 1
+
+        # Nearby buses contribute additional congestion.
+        for other_bus in buses:
+            if other_bus is active_bus:
+                continue
+
+            other_position = other_bus.get("position")
+
+            if other_position is not None:
+                distance = (
+                    abs(other_position[0] - row)
+                    + abs(other_position[1] - col)
+                )
+
+                if distance <= 1.0:
+                    traffic_pressure += 1.5
+
+        # More surrounding roads provide additional capacity.
+        road_capacity = 1 + nearby_roads * 0.25
+        congestion = traffic_pressure / road_capacity
+
+        # Never allow traffic to completely stop a bus.
+        return max(0.35, 1.0 / (1.0 + congestion * 0.12))
+
+    # Update each bus independently.
     for bus in list(buses):
         path = bus.get("path", [])
+
         if len(path) < 2:
             choose_next_bus_stop(bus)
             path = bus.get("path", [])
+
             if len(path) < 2:
                 continue
 
-        movement_remaining = BUS_SPEED * WEATHER_BUS_SPEED[current_weather] * delta_time
+        movement_remaining = (
+            BUS_SPEED * WEATHER_BUS_SPEED[current_weather] * delta_time
+        )
+
         safety_counter = 0
 
         while movement_remaining > 0 and safety_counter < 100:
@@ -501,25 +563,45 @@ def update_buses(delta_time):
                 break
 
             next_segment = bus["segment"] + 1
+
             if next_segment >= len(path):
                 break
 
-            distance_left = 1.0 - bus["progress"]
-            movement = min(movement_remaining, distance_left)
-            bus["progress"] += movement
-            movement_remaining -= movement
-
             current_tile = path[bus["segment"]]
             next_tile = path[next_segment]
+
+            # Calculate congestion on the current road segment.
+            traffic_factor = get_traffic_factor(
+                current_tile[0],
+                current_tile[1],
+                bus
+            )
+
+            # Congestion reduces the distance the bus can travel.
+            distance_left = 1.0 - bus["progress"]
+            available_distance = movement_remaining * traffic_factor
+
+            movement = min(available_distance, distance_left)
+
+            bus["progress"] += movement
+            movement_remaining -= movement / traffic_factor
+
             progress = bus["progress"]
 
-            row = current_tile[0] + (next_tile[0] - current_tile[0]) * progress
-            col = current_tile[1] + (next_tile[1] - current_tile[1]) * progress
+            row = current_tile[0] + (
+                next_tile[0] - current_tile[0]
+            ) * progress
+
+            col = current_tile[1] + (
+                next_tile[1] - current_tile[1]
+            ) * progress
+
             bus["position"] = (row, col)
 
             if bus["progress"] >= 1.0 - 1e-9:
                 bus["segment"] = next_segment
                 bus["progress"] = 0.0
+
                 bus["position"] = (
                     float(path[next_segment][0]),
                     float(path[next_segment][1])
@@ -529,8 +611,10 @@ def update_buses(delta_time):
                 if bus["segment"] == len(path) - 1:
                     arrived_stop = bus["target_stop"]
                     old_stop = bus["current_stop"]
+
                     bus["previous_stop"] = old_stop
                     bus["current_stop"] = arrived_stop
+
                     bus_trips += 1
 
                     if game_mode == "normal":
@@ -545,10 +629,8 @@ def update_buses(delta_time):
                     handle_bus_stop(bus)
                     choose_next_bus_stop(bus)
 
-                    # The new path starts at the stop just reached. Continue
-                    # any leftover movement next frame, not in a tight loop.
+                    # Continue the new route next frame.
                     break
-
 
 # Water Statistics
 def get_water_statistics():
@@ -750,7 +832,17 @@ def get_city_statistics():
             "passengers_on_buses": sum(bus["passengers"] for bus in buses),
             "passengers_transported": passengers_transported
         },
-        "last_tax_collected": tax_collected
+            "last_tax_collected": tax_collected,
+        "waste": {
+            "accumulated": round(waste_accumulated, 1),
+            "generated_total": round(total_waste_generated, 1),
+            "processed_total": round(total_waste_processed, 1),
+            "recycling_centres": building_counts["Recycling Centre"],
+            "capacity_per_interval": (
+                building_counts["Recycling Centre"]
+                * buildings["Recycling Centre"]["waste_capacity"]
+            )
+        }
     }
 
 
@@ -788,10 +880,12 @@ def run_population_ai(city_stats):
         with ai_lock:
             ai_result = result
             ai_error = None
+
     except Exception as error:
         print("POPULATION AI ERROR:", repr(error), flush=True)
         with ai_lock:
             ai_error = str(error)
+
     finally:
         with ai_lock:
             ai_busy = False
@@ -978,6 +1072,8 @@ def start_new_city():
     global buses, bus_trips, bus_deployment_index
     global planner_generation
     global planner_busy, planner_result, planner_error, planner_scenario
+    global waste_accumulated, total_waste_generated
+    global total_waste_processed, waste_timer
 
     city_grid = [[None for _ in range(GRID_COLS)] for _ in range(GRID_ROWS)]
     water_grid = [[False for _ in range(GRID_COLS)] for _ in range(GRID_ROWS)]
@@ -986,6 +1082,10 @@ def start_new_city():
     money = 1200
     population = 0
     pollution = 0
+    waste_accumulated = 0.0
+    total_waste_generated = 0.0
+    total_waste_processed = 0.0
+    waste_timer = 0.0
     current_weather = "Sunny"
     weather_timer = WEATHER_DURATION
     tax_collected = 0
@@ -1004,6 +1104,13 @@ def start_new_city():
     with ai_lock:
         ai_result = None
         ai_error = None
+        ai_busy = False
+
+        planner_generation += 1
+        planner_busy = False
+        planner_result = None
+        planner_error = None
+        planner_scenario = None
 
 
 # Place Building
@@ -1148,6 +1255,47 @@ def handle_game_key(event):
 
 # Start New Game
 start_new_city()
+
+def update_waste(delta_time):
+    global waste_accumulated
+    global total_waste_generated, total_waste_processed
+    global waste_timer
+
+    waste_timer += delta_time
+
+    while waste_timer >= WASTE_UPDATE_INTERVAL:
+        waste_timer -= WASTE_UPDATE_INTERVAL
+
+        factory_count = sum(row.count("Factory") for row in city_grid)
+        supermarket_count = sum(row.count("Supermarket") for row in city_grid)
+        recycling_count = sum(row.count("Recycling Centre") for row in city_grid)
+
+        # Generate waste
+        generated = (
+            population * WASTE_PER_CITIZEN
+            + factory_count * FACTORY_WASTE
+            + supermarket_count * SUPERMARKET_WASTE
+        )
+
+        waste_accumulated += generated
+        total_waste_generated += generated
+
+        # Recycling centres process accumulated waste
+        recycling_capacity = (
+            recycling_count * buildings["Recycling Centre"]["waste_capacity"]
+        )
+
+        processed = min(waste_accumulated, recycling_capacity)
+
+        waste_accumulated -= processed
+        total_waste_processed += processed
+
+        print(
+            f"Waste: +{generated:.1f} generated | "
+            f"{processed:.1f} recycled | "
+            f"{waste_accumulated:.1f} remaining",
+            flush=True
+        )
 
 def update_weather(delta_time):
     global current_weather, weather_timer
@@ -1298,9 +1446,10 @@ while running:
     # Update Simulation
     if game_state == "game":
         update_weather(delta_time)
+        update_waste(delta_time)
         update_passenger_generation(delta_time)
         update_buses(delta_time)
-
+    
     # Employment
     available_jobs = get_available_jobs()
     employed = min(population, available_jobs)
@@ -1523,10 +1672,8 @@ while running:
             )
             content_y += 8
 
-            # Calculate the current balances from projected balances
-            before_energy = after["energy_surplus"] - changes["energy"]
-            before_water = after["water_surplus"] + changes["water_demand"]
-
+            before_energy = scenario["before"]["energy_surplus"]
+            before_water = scenario["before"]["water_surplus"]
             content_y = draw_wrapped_text(
                 content_surface,
                 "CURRENT  ->  PROJECTED",
@@ -1814,6 +1961,23 @@ while running:
                 bus_rect.centery - bus_label.get_height() // 2
             ))
 
+                # Waste Management Dashboard
+        waste_color = (
+            GREEN if waste_accumulated < 30
+            else YELLOW if waste_accumulated < 60
+            else RED
+        )
+
+        waste_text = small_font.render(
+            f"WASTE: {waste_accumulated:.1f} | "
+            f"GENERATED: {total_waste_generated:.1f} | "
+            f"RECYCLED: {total_waste_processed:.1f}",
+            True,
+            waste_color
+        )
+
+        screen.blit(waste_text, (30, 225))
+
         # Bottom Controls
         controls_y = HEIGHT - 92
         controls_1 = small_font.render(
@@ -1821,7 +1985,7 @@ while running:
             True, WHITE
         )
         controls_2 = small_font.render(
-            "7 Water | 8 Dam | 9 Hydro | T Treatment | B Bus Stop | 0 Delete",
+            "7 Water | 8 Dam | 9 Hydro | T Treatment | B Bus | C Recycling | 0 Delete",
             True, BLUE
         )
         controls_3 = small_font.render(
