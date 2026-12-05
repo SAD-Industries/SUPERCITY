@@ -36,7 +36,21 @@ game_mode = None
 normal_button = pygame.Rect(350, 475, 300, 60)
 free_button = pygame.Rect(350, 550, 300, 60)
 
+size_buttons = {
+    "Small": pygame.Rect(140, 470, 200, 75),
+    "Medium": pygame.Rect(400, 470, 200, 75),
+    "Big": pygame.Rect(660, 470, 200, 75)
+}
+
 # City Settings
+MAP_SIZES = {
+    "Small": (6, 5, 75),
+    "Medium": (10, 7, 58),
+    "Big": (16, 11, 35)
+}
+
+map_size = "Medium"
+
 TILE_SIZE = 58
 GRID_COLS = 10
 GRID_ROWS = 7
@@ -145,15 +159,40 @@ while running:
 
                 if normal_button.collidepoint(event.pos):
                     game_mode = "normal"
-                    money = 1200
-                    game_state = "game"
-                    last_tax_time = pygame.time.get_ticks()
+                    game_state = "size"
 
                 elif free_button.collidepoint(event.pos):
                     game_mode = "free"
-                    money = 1200
-                    game_state = "game"
-                    last_tax_time = pygame.time.get_ticks()
+                    game_state = "size"
+
+            elif game_state == "size":
+
+                for size, button in size_buttons.items():
+
+                    if button.collidepoint(event.pos):
+
+                        map_size = size
+
+                        GRID_COLS, GRID_ROWS, TILE_SIZE = MAP_SIZES[size]
+
+                        GRID_X = (WIDTH - GRID_COLS * TILE_SIZE) // 2
+                        GRID_Y = 170
+
+                        city_grid = [
+                            [None for col in range(GRID_COLS)]
+                            for row in range(GRID_ROWS)
+                        ]
+
+                        money = 1200
+                        population = 0
+                        pollution = 0
+                        tax_collected = 0
+
+                        last_tax_time = pygame.time.get_ticks()
+
+                        selected_building = "House"
+
+                        game_state = "game"
 
             elif game_state == "game":
 
@@ -198,7 +237,7 @@ while running:
     # Tax Collection
     current_time = pygame.time.get_ticks()
 
-    if current_time - last_tax_time >= TAX_INTERVAL:
+    if game_state == "game" and current_time - last_tax_time >= TAX_INTERVAL:
 
         supermarket_count = sum(
             row.count("Supermarket") for row in city_grid
@@ -269,6 +308,35 @@ while running:
             free_button.centerx - free_text.get_width() // 2,
             free_button.centery - free_text.get_height() // 2
         ))
+
+    elif game_state == "size":
+
+        title = title_font.render("CHOOSE MAP SIZE", True, WHITE)
+        screen.blit(title, (
+            WIDTH // 2 - title.get_width() // 2, 230
+        ))
+
+        subtitle = subtitle_font.render(
+            "How big will your city be?", True, GREEN
+        )
+        screen.blit(subtitle, (
+            WIDTH // 2 - subtitle.get_width() // 2, 340
+        ))
+
+        for size, button in size_buttons.items():
+
+            pygame.draw.rect(
+                screen, PANEL, button, border_radius=12
+            )
+
+            size_text = subtitle_font.render(
+                size.upper(), True, WHITE
+            )
+
+            screen.blit(size_text, (
+                button.centerx - size_text.get_width() // 2,
+                button.centery - size_text.get_height() // 2
+            ))
 
     elif game_state == "game":
 
