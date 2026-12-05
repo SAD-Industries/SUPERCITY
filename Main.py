@@ -10,6 +10,11 @@ from population_ai import analyze_city
 
 pygame.init()
 
+# City Problem Heatmap
+heatmap_enabled = False
+heatmap_mode = "Pollution"
+HEATMAP_MODES = ["Pollution", "Water", "Energy", "Transit"]
+
 # Window Configuration
 WIDTH = 1000
 HEIGHT = 700
@@ -146,6 +151,7 @@ planner_busy = False
 planner_result = None
 planner_error = None
 planner_scenario = None
+planner_generation = 0
 
 print("Welcome to SUPERCITY!")
 print("Enjoy!")
@@ -998,11 +1004,6 @@ def start_new_city():
     with ai_lock:
         ai_result = None
         ai_error = None
-        planner_generation += 1
-        planner_busy = False
-        planner_result = None
-        planner_error = None
-        planner_scenario = None
 
 
 # Place Building
@@ -1184,6 +1185,20 @@ while running:
         if event.type == pygame.KEYDOWN and game_state == "game":
             handle_game_key(event)
 
+            if event.key == pygame.K_h:
+                heatmap_enabled = not heatmap_enabled
+                tool_message = "Heatmap ON" if heatmap_enabled else "Heatmap OFF"
+                tool_message_time = time.monotonic()
+
+            elif event.key == pygame.K_j:
+                current_index = HEATMAP_MODES.index(heatmap_mode)
+                heatmap_mode = HEATMAP_MODES[
+                    (current_index + 1) % len(HEATMAP_MODES)
+                ]
+                heatmap_enabled = True
+                tool_message = f"Heatmap: {heatmap_mode}"
+                tool_message_time = time.monotonic()
+
             _, _, _, ai_panel = get_game_layout()
             if ai_panel.collidepoint(pygame.mouse.get_pos()):
                 if event.key == pygame.K_PAGEUP:
@@ -1195,6 +1210,115 @@ while running:
                 elif event.key == pygame.K_DOWN:
                     ai_scroll += 50
 
+        if event.type == pygame.MOUSEWHEEL and game_state == "game":
+            _, _, _, ai_panel = get_game_layout()
+            if ai_panel.collidepoint(pygame.mouse.get_pos()):
+                ai_scroll = max(0, ai_scroll - event.y * AI_SCROLL_SPEED)
+
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if game_state == "menu":
+                normal_button = pygame.Rect(WIDTH // 2 - 150, HEIGHT // 2 + 55, 300, 60)
+                free_button = pygame.Rect(WIDTH // 2 - 150, HEIGHT // 2 + 130, 300, 60)
+
+                if normal_button.collidepoint(event.pos):
+                    game_mode = "normal"
+                    game_state = "difficulty"
+                elif free_button.collidepoint(event.pos):
+                    game_mode = "free"
+                    game_state = "difficulty"
+
+            elif game_state == "difficulty":
+                difficulty_buttons = {
+                    "Easy": pygame.Rect(WIDTH // 2 - 330, HEIGHT // 2 + 65, 200, 90),
+                    "Medium": pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 + 65, 200, 90),
+                    "Hard": pygame.Rect(WIDTH // 2 + 130, HEIGHT // 2 + 65, 200, 90)
+                }
+
+                for level, button in difficulty_buttons.items():
+                    if button.collidepoint(event.pos):
+                        difficulty = level
+                        game_state = "size"
+                        break
+
+            elif game_state == "size":
+                size_buttons = {
+                    "Small": pygame.Rect(WIDTH // 2 - 330, HEIGHT // 2 + 80, 200, 75),
+                    "Medium": pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 + 80, 200, 75),
+                    "Big": pygame.Rect(WIDTH // 2 + 130, HEIGHT // 2 + 80, 200, 75)
+                }
+
+                for size, button in size_buttons.items():
+                    if button.collidepoint(event.pos):
+                        map_size = size
+                        GRID_COLS, GRID_ROWS, TILE_SIZE = MAP_SIZES[size]
+                        start_new_city()
+                        game_state = "game"
+                        break
+
+            elif game_state == "game":
+                grid_x, grid_y, tile_size, ai_panel = get_game_layout()
+
+                if ai_panel.collidepoint(event.pos):
+                    continue
+
+                grid_rect = pygame.Rect(
+                    grid_x, grid_y,
+                    GRID_COLS * tile_size,
+                    GRID_ROWS * tile_size
+                )
+
+                if grid_rect.collidepoint(event.pos):
+                    col = (event.pos[0] - grid_x) // tile_size
+                    row = (event.pos[1] - grid_y) // tile_size
+
+                    if not (0 <= row < GRID_ROWS and 0 <= col < GRID_COLS):
+                        continue
+
+                    if planner_mode:
+                        if selected_building in buildings:
+                            if request_planner_ai(selected_building, row, col):
+                                tool_message = f"AI evaluating {selected_building}..."
+                                tool_message_time = time.monotonic()
+                            else:
+                                tool_message = "Cannot evaluate that tile or planner is busy."
+                                tool_message_time = time.monotonic()
+                        else:
+                            tool_message = "Select a building first, then press P."
+                            tool_message_time = time.monotonic()
+                        planner_mode = False
+                    elif selected_building == "Delete":
+                        delete_tile(row, col)
+                    elif selected_building == "Water Block":
+                        place_water(row, col)
+                    elif selected_building == "Dam Wall":
+                        place_dam(row, col)
+                    else:
+                        place_building(row, col)
+
+    if event.key == pygame.K_h:
+        heatmap_enabled = not heatmap_enabled
+        tool_message = "Heatmap ON" if heatmap_enabled else "Heatmap OFF"
+        tool_message_time = time.monotonic()
+
+    elif event.key == pygame.K_j:
+        current_index = HEATMAP_MODES.index(heatmap_mode)
+        heatmap_mode = HEATMAP_MODES[
+            (current_index + 1) % len(HEATMAP_MODES)
+        ]
+        heatmap_enabled = True
+        tool_message = f"Heatmap: {heatmap_mode}"
+        tool_message_time = time.monotonic()
+
+    _, _, _, ai_panel = get_game_layout()
+    if ai_panel.collidepoint(pygame.mouse.get_pos()):
+        if event.key == pygame.K_PAGEUP:
+            ai_scroll = max(0, ai_scroll - 150)
+        elif event.key == pygame.K_PAGEDOWN:
+            ai_scroll += 150
+        elif event.key == pygame.K_UP:
+            ai_scroll = max(0, ai_scroll - 50)
+        elif event.key == pygame.K_DOWN:
+            ai_scroll += 50
         if event.type == pygame.MOUSEWHEEL and game_state == "game":
             _, _, _, ai_panel = get_game_layout()
             if ai_panel.collidepoint(pygame.mouse.get_pos()):
@@ -1485,13 +1609,6 @@ while running:
             current_planner_error = planner_error
             current_planner_busy = planner_busy
             current_planner_scenario = planner_scenario
-            planner_mode = False
-            planner_busy = False
-            planner_result = None
-            planner_error = None
-            planner_scenario = None
-
-            planner_generation = 0
 
         content_surface = pygame.Surface((panel_width, 3000))
         content_surface.fill(PANEL)
@@ -1608,7 +1725,23 @@ while running:
         screen.blit(small_font.render("Scroll / Page Up / Down", True, MUTED),
                     (panel_x, ai_panel.bottom - 25))
 
+        if heatmap_enabled:
+            screen.blit(
+                small_font.render(
+                    f"HEATMAP: {heatmap_mode} | H: Toggle | J: Change",
+                    True, YELLOW
+                ),
+                (30, 260)
+            )
+
         # City Grid
+        heatmap_stops = get_bus_stops()
+        heatmap_factories = [
+            (r, c)
+            for r in range(GRID_ROWS)
+            for c in range(GRID_COLS)
+            if city_grid[r][c] == "Factory"
+        ]
         for row in range(GRID_ROWS):
             for col in range(GRID_COLS):
                 tile_x = grid_x + col * tile_size
@@ -1651,6 +1784,74 @@ while running:
                             count_text = building_font.render(str(count), True, WHITE)
                             screen.blit(count_text, (tile.right - count_text.get_width() - 2,
                                                      tile.top + 1))
+                # CITY PROBLEM HEATMAP
+                if heatmap_enabled:
+                    building_name = city_grid[row][col]
+                    score = 0
+
+                    if heatmap_mode == "Pollution":
+                        for fr, fc in heatmap_factories:
+                            distance = abs(row - fr) + abs(col - fc)
+                            if distance == 0:
+                                score = max(score, 100)
+                            elif distance == 1:
+                                score = max(score, 80)
+                            elif distance == 2:
+                                score = max(score, 55)
+                            elif distance == 3:
+                                score = max(score, 30)
+
+                        if building_name == "Park":
+                            score = max(0, score - 25)
+
+                    elif heatmap_mode == "Water":
+                        if water_grid[row][col]:
+                            score = 0
+                        elif building_name == "Water Treatment Plant":
+                            score = 0 if has_adjacent_water(row, col) else 100
+                        elif building_name in buildings:
+                            demand = buildings[building_name]["water"]
+                            score = 85 if water_shortage and demand > 0 else (
+                                45 if demand > 0 else 10
+                            )
+                        else:
+                            score = 70 if water_shortage else 20
+
+                    elif heatmap_mode == "Energy":
+                        if building_name in ["Solar Farm", "Hydroelectric Plant"]:
+                            score = 10
+                        elif building_name in [
+                            "House", "Factory", "Supermarket",
+                            "Water Treatment Plant"
+                        ]:
+                            score = 85 if blackout else 45
+                        else:
+                            score = 20
+
+                    elif heatmap_mode == "Transit":
+                        if not heatmap_stops:
+                            score = 100
+                        else:
+                            distance = min(
+                                abs(row - sr) + abs(col - sc)
+                                for sr, sc in heatmap_stops
+                            )
+                            score = min(100, distance * 30)
+
+                    if score < 25:
+                        heat_color = (40, 220, 90)
+                    elif score < 50:
+                        heat_color = (230, 220, 40)
+                    elif score < 75:
+                        heat_color = (255, 145, 30)
+                    else:
+                        heat_color = (240, 45, 45)
+
+                    overlay = pygame.Surface(
+                        (tile.width, tile.height), pygame.SRCALPHA
+                    )
+                    overlay.fill((*heat_color, 115))
+                    screen.blit(overlay, tile.topleft)
 
         # Draw Buses
         for bus in buses:
@@ -1681,7 +1882,7 @@ while running:
             True, BLUE
         )
         controls_3 = small_font.render(
-            "V Deploy Bus ($200) | P AI Planner: select building + click tile | R Refresh AI",
+            "V Bus | P AI Planner | R Refresh AI | H Heatmap | J Change Heatmap",
             True, GREEN
         )
 
