@@ -76,7 +76,7 @@ buildings = {
     },
     "Road": {
         "cost": 25,
-       "population": 0,
+        "population": 0,
         "pollution": 0,
         "color": (65, 70, 80)
     },
@@ -89,6 +89,12 @@ buildings = {
 }
 
 selected_building = "House"
+
+city_grid = [
+    [None for col in range(GRID_COLS)]
+    for row in range(GRID_ROWS)
+]
+
 # Economy Settings
 TAX_INTERVAL = 10000
 TAX_PER_CUSTOMER = 1
@@ -96,11 +102,6 @@ CUSTOMERS_PER_SUPERMARKET = 50
 
 last_tax_time = pygame.time.get_ticks()
 tax_collected = 0
-
-city_grid = [
-    [None for col in range(GRID_COLS)]
-    for row in range(GRID_ROWS)
-]
 
 print("Welcome to SUPERCITY!")
 print("Enjoy!")
@@ -146,11 +147,13 @@ while running:
                     game_mode = "normal"
                     money = 1200
                     game_state = "game"
+                    last_tax_time = pygame.time.get_ticks()
 
                 elif free_button.collidepoint(event.pos):
                     game_mode = "free"
                     money = 1200
                     game_state = "game"
+                    last_tax_time = pygame.time.get_ticks()
 
             elif game_state == "game":
 
@@ -191,7 +194,8 @@ while running:
 
                             population += building["population"]
                             pollution += building["pollution"]
-     # Tax Collection
+
+    # Tax Collection
     current_time = pygame.time.get_ticks()
 
     if current_time - last_tax_time >= TAX_INTERVAL:
@@ -307,7 +311,7 @@ while running:
         selected_text = small_font.render(
             f"Selected: {selected_building}", True, GREEN
         )
-        screen.blit(selected_text, (210, 645))
+        screen.blit(selected_text, (210, 655))
 
         for row in range(GRID_ROWS):
 
