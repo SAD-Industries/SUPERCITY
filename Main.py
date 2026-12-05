@@ -1,9 +1,10 @@
-
 # Imports
 import pygame
+import random
 import sys
 import threading
 import time
+from collections import deque
 
 from population_ai import analyze_city
 
@@ -12,11 +13,8 @@ pygame.init()
 # Window Configuration
 WIDTH = 1000
 HEIGHT = 700
-
 screen = pygame.display.set_mode((WIDTH, HEIGHT))
 pygame.display.set_caption("SUPERCITY")
-
-# FPS Stabilization
 clock = pygame.time.Clock()
 FPS = 60
 
@@ -28,417 +26,777 @@ GREEN = (70, 200, 125)
 MUTED = (155, 170, 185)
 RED = (230, 80, 80)
 YELLOW = (230, 190, 70)
+BLUE = (45, 130, 220)
+DARK_BLUE = (25, 85, 155)
+DAM_COLOR = (120, 125, 135)
 
 # Fonts
-title_font = pygame.font.Font(None, 76)
-subtitle_font = pygame.font.Font(None, 30)
-small_font = pygame.font.Font(None, 22)
+title_font = pygame.font.Font(None, 58)
+subtitle_font = pygame.font.Font(None, 28)
+small_font = pygame.font.Font(None, 20)
+building_font = pygame.font.Font(None, 18)
 
 # Game State
 game_state = "menu"
 game_mode = None
 difficulty = "Medium"
+map_size = "Medium"
 
 # Difficulty Settings
-DIFFICULTY_SETTINGS = {
-    "Easy": {
-        "business_efficiency": 0.75
-    },
-    "Medium": {
-        "business_efficiency": 0.50
-    },
-    "Hard": {
-        "business_efficiency": 0.00
-    }
-}
+DIFFICULTY_SETTINGS = {"Easy": 0.75, "Medium": 0.50, "Hard": 0.00}
 
-# City Settings
+# Map Settings
 MAP_SIZES = {
     "Small": (6, 5, 75),
     "Medium": (10, 7, 58),
     "Big": (16, 11, 35)
 }
+GRID_COLS, GRID_ROWS, TILE_SIZE = MAP_SIZES[map_size]
 
-map_size = "Medium"
+# Building Data
+buildings = {
+    "House": {"cost": 150, "population": 20, "pollution": 0, "jobs": 0, "energy": -5, "water": 5, "color": (210, 180, 140)},
+    "Park": {"cost": 100, "population": 0, "pollution": -5, "jobs": 0, "energy": 0, "water": 3, "color": (50, 190, 90)},
+    "Factory": {"cost": 300, "population": 0, "pollution": 25, "jobs": 30, "energy": -20, "water": 15, "color": (120, 125, 135)},
+    "Solar Farm": {"cost": 250, "population": 0, "pollution": -10, "jobs": 8, "energy": 40, "water": 0, "color": (70, 160, 220)},
+    "Road": {"cost": 25, "population": 0, "pollution": 0, "jobs": 0, "energy": 0, "water": 0, "color": (65, 70, 80)},
+    "Supermarket": {"cost": 250, "population": 0, "pollution": 3, "jobs": 10, "energy": -10, "water": 5, "color": (230, 190, 70)},
+    "Water Treatment Plant": {"cost": 250, "population": 0, "pollution": 2, "jobs": 5, "energy": -10, "water": 2, "color": (80, 190, 210)},
+    "Hydroelectric Plant": {"cost": 300, "population": 0, "pollution": 0, "jobs": 8, "energy": 0, "water": 0, "color": (100, 150, 220)},
+    "Bus Stop": {"cost": 100, "population": 0, "pollution": 0, "jobs": 0, "energy": 0, "water": 0, "color": (245, 175, 40)}
+}
 
-TILE_SIZE = 58
-GRID_COLS = 10
-GRID_ROWS = 7
+# Keyboard Mapping
+KEY_TO_TOOL = {
+    pygame.K_1: "House", pygame.K_2: "Park", pygame.K_3: "Factory",
+    pygame.K_4: "Solar Farm", pygame.K_5: "Road", pygame.K_6: "Supermarket",
+    pygame.K_7: "Water Block", pygame.K_8: "Dam Wall",
+    pygame.K_9: "Hydroelectric Plant", pygame.K_0: "Delete",
+    pygame.K_b: "Bus Stop", pygame.K_t: "Water Treatment Plant",
+    pygame.K_KP1: "House", pygame.K_KP2: "Park", pygame.K_KP3: "Factory",
+    pygame.K_KP4: "Solar Farm", pygame.K_KP5: "Road",
+    pygame.K_KP6: "Supermarket", pygame.K_KP7: "Water Block",
+    pygame.K_KP8: "Dam Wall", pygame.K_KP9: "Hydroelectric Plant",
+    pygame.K_KP0: "Delete"
+}
+selected_building = "House"
+tool_message = "Selected tool: House"
+tool_message_time = 0
+
+# Bus and Passenger Settings
+BUS_COST = 200
+BUS_SPEED = 2.0
+BUS_REVENUE = 5
+BUS_CAPACITY = 10
+STOP_CAPACITY = 20
+PASSENGER_INTERVAL = 3.0
+buses = []
+bus_trips = 0
+bus_stop_passengers = {}
+passengers_transported = 0
+passenger_timer = 0.0
+bus_deployment_index = 0
 
 # City Data
 money = 1200
 population = 0
 pollution = 0
+city_grid = []
+water_grid = []
+dam_grid = []
 
-buildings = {
-    "House": {
-        "cost": 150,
-        "population": 20,
-        "pollution": 0,
-        "jobs": 0,
-        "energy": -5,
-        "color": (210, 180, 140)
-    },
-    "Park": {
-        "cost": 100,
-        "population": 0,
-        "pollution": -5,
-        "jobs": 0,
-        "energy": 0,
-        "color": (50, 190, 90)
-    },
-    "Factory": {
-        "cost": 300,
-        "population": 0,
-        "pollution": 25,
-        "jobs": 30,
-        "energy": -20,
-        "color": (120, 125, 135)
-    },
-    "Solar Farm": {
-        "cost": 250,
-        "population": 0,
-        "pollution": -10,
-        "jobs": 8,
-        "energy": 40,
-        "color": (70, 160, 220)
-    },
-    "Road": {
-        "cost": 25,
-        "population": 0,
-        "pollution": 0,
-        "jobs": 0,
-        "energy": 0,
-        "color": (65, 70, 80)
-    },
-    "Supermarket": {
-        "cost": 250,
-        "population": 0,
-        "pollution": 3,
-        "jobs": 10,
-        "energy": -10,
-        "color": (230, 190, 70)
-    }
+# Water Costs
+WATER_BLOCK_COST = 20
+DAM_WALL_COST = 100
+
+# Economy
+# Weather Settings
+WEATHER_DURATION = 45.0
+WEATHER_TYPES = ["Sunny", "Rain", "Drought", "Heatwave", "Storm"]
+current_weather = "Sunny"
+weather_timer = WEATHER_DURATION
+
+WEATHER_BUS_SPEED = {
+    "Sunny": 1.0,
+    "Rain": 1.0,
+    "Drought": 1.0,
+    "Heatwave": 1.0,
+    "Storm": 0.75
 }
 
-selected_building = "House"
-
-city_grid = [
-    [None for col in range(GRID_COLS)]
-    for row in range(GRID_ROWS)
-]
-
-# Economy Settings
 TAX_INTERVAL = 10000
 TAX_PER_CUSTOMER = 1
 CUSTOMERS_PER_SUPERMARKET = 50
-
 last_tax_time = pygame.time.get_ticks()
 tax_collected = 0
 
-print("Welcome to SUPERCITY!")
-print("Enjoy!")
-
-# AI Population Engine
+# Population AI
 AI_UPDATE_INTERVAL = 60
-
 ai_result = None
 ai_error = None
 ai_busy = False
 ai_last_request = 0
-
 ai_lock = threading.Lock()
-
-# AI Scrolling
 ai_scroll = 0
 AI_SCROLL_SPEED = 40
 
+# AI Urban Planner
+planner_mode = False
+planner_busy = False
+planner_result = None
+planner_error = None
+planner_scenario = None
 
-# Responsive Layout
+print("Welcome to SUPERCITY!")
+print("Enjoy!")
+
+
+# Layout
 def get_game_layout():
-
     width, height = screen.get_size()
-
     panel_width = min(250, max(210, width // 4))
     left_width = width - panel_width - 60
 
-    base_tile_size = MAP_SIZES[map_size][2]
+    # Keep the grid below the dashboards and above the controls.
+    grid_y = 285
+    controls_top = height - 105
+    available_height = max(20, controls_top - grid_y - 10)
+    available_width = max(20, left_width - 40)
 
-    available_tile_height = max(
-        20,
-        (height - 330) // GRID_ROWS
-    )
-
-    available_tile_width = max(
-        20,
-        (left_width - 40) // GRID_COLS
-    )
-
+    base_tile = MAP_SIZES[map_size][2]
     tile_size = min(
-        base_tile_size,
-        available_tile_height,
-        available_tile_width
+        base_tile,
+        available_height // GRID_ROWS,
+        available_width // GRID_COLS
     )
+    tile_size = max(12, tile_size)
 
     grid_width = GRID_COLS * tile_size
-
     grid_x = 30 + (left_width - grid_width) // 2
-    grid_y = 215
-
     panel_x = width - panel_width - 25
-
-    panel_height = max(
-        250,
-        min(420, height - 290)
-    )
-
-    ai_panel = pygame.Rect(
-        panel_x,
-        210,
-        panel_width,
-        panel_height
-    )
+    panel_height = max(180, height - 310)
+    ai_panel = pygame.Rect(panel_x, 285, panel_width, panel_height)
 
     return grid_x, grid_y, tile_size, ai_panel
 
 
-# Energy Calculations
-def get_energy_statistics():
+# Grid Adjacency
+def adjacent_cells(row, col):
+    for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+        nr, nc = row + dr, col + dc
+        if 0 <= nr < GRID_ROWS and 0 <= nc < GRID_COLS:
+            yield nr, nc
 
+
+def has_adjacent_road(row, col):
+    return any(city_grid[r][c] == "Road" for r, c in adjacent_cells(row, col))
+
+
+def has_adjacent_water(row, col):
+    return any(water_grid[r][c] for r, c in adjacent_cells(row, col))
+
+
+def has_adjacent_dam(row, col):
+    return any(dam_grid[r][c] for r, c in adjacent_cells(row, col))
+
+
+# Passenger System
+def sync_bus_stops():
+    global bus_stop_passengers
+    updated = {}
+    for row in range(GRID_ROWS):
+        for col in range(GRID_COLS):
+            if city_grid[row][col] == "Bus Stop":
+                updated[(row, col)] = bus_stop_passengers.get((row, col), 0)
+    bus_stop_passengers = updated
+
+
+def reset_passengers():
+    global bus_stop_passengers, passengers_transported, passenger_timer
+    bus_stop_passengers = {}
+    passengers_transported = 0
+    passenger_timer = 0.0
+    sync_bus_stops()
+
+
+def update_passenger_generation(delta_time):
+    global passenger_timer
+    sync_bus_stops()
+    passenger_timer += delta_time
+
+    while passenger_timer >= PASSENGER_INTERVAL:
+        passenger_timer -= PASSENGER_INTERVAL
+
+        # Each house generates one passenger per interval if beside a stop.
+        for row in range(GRID_ROWS):
+            for col in range(GRID_COLS):
+                if city_grid[row][col] != "House":
+                    continue
+
+                for nr, nc in adjacent_cells(row, col):
+                    stop = (nr, nc)
+                    if stop in bus_stop_passengers:
+                        if bus_stop_passengers[stop] < STOP_CAPACITY:
+                            bus_stop_passengers[stop] += 1
+                        break
+
+
+def get_bus_stops():
+    """Return every bus stop currently built in the city."""
+    return [
+        (row, col)
+        for row in range(GRID_ROWS)
+        for col in range(GRID_COLS)
+        if city_grid[row][col] == "Bus Stop"
+    ]
+
+
+def find_bus_route(start_stop, end_stop):
+    """Find a road-only route between two bus stops using BFS."""
+    if start_stop == end_stop:
+        return None
+
+    start_roads = [
+        cell for cell in adjacent_cells(*start_stop)
+        if city_grid[cell[0]][cell[1]] == "Road"
+    ]
+    end_roads = {
+        cell for cell in adjacent_cells(*end_stop)
+        if city_grid[cell[0]][cell[1]] == "Road"
+    }
+
+    if not start_roads or not end_roads:
+        return None
+
+    queue = deque([[road] for road in start_roads])
+    visited = set(start_roads)
+
+    while queue:
+        road_path = queue.popleft()
+        current = road_path[-1]
+
+        if current in end_roads:
+            return [start_stop] + road_path + [end_stop]
+
+        for neighbour in adjacent_cells(*current):
+            if (
+                city_grid[neighbour[0]][neighbour[1]] == "Road"
+                and neighbour not in visited
+            ):
+                visited.add(neighbour)
+                queue.append(road_path + [neighbour])
+
+    return None
+
+
+def handle_bus_stop(bus):
+    """Unload passengers and board waiting passengers once per arrival."""
+    global passengers_transported
+
+    stop = bus.get("current_stop")
+    if stop not in bus_stop_passengers:
+        return
+
+    if bus.get("last_processed_stop") == stop:
+        return
+
+    bus["last_processed_stop"] = stop
+
+    # Passengers get off when the bus reaches its next stop.
+    if bus["passengers"] > 0:
+        delivered = bus["passengers"]
+        passengers_transported += delivered
+        bus["passengers"] = 0
+        print(
+            f"Bus {bus['id']} delivered {delivered} passengers. "
+            f"Total: {passengers_transported}",
+            flush=True
+        )
+
+    # Board only the people waiting at this particular stop.
+    waiting = bus_stop_passengers[stop]
+    picked_up = min(waiting, BUS_CAPACITY)
+    bus["passengers"] = picked_up
+    bus_stop_passengers[stop] -= picked_up
+
+    if picked_up:
+        print(
+            f"Bus {bus['id']} picked up {picked_up} passengers at {stop}.",
+            flush=True
+        )
+
+
+def choose_next_bus_stop(bus):
+    """Choose this bus's own best destination without copying another bus."""
+    current_stop = bus.get("current_stop")
+    stops = get_bus_stops()
+
+    if current_stop not in stops or len(stops) < 2:
+        bus["target_stop"] = None
+        bus["path"] = []
+        return False
+
+    # Do not send two buses to the same destination when another destination
+    # is available. Each bus keeps its own target until it reaches that stop.
+    reserved_stops = {
+        other.get("target_stop")
+        for other in buses
+        if other is not bus and other.get("target_stop") is not None
+    }
+
+    candidates = []
+    for stop in stops:
+        if stop == current_stop:
+            continue
+
+        path = find_bus_route(current_stop, stop)
+        if path is None:
+            continue
+
+        candidates.append({
+            "stop": stop,
+            "path": path,
+            "waiting": bus_stop_passengers.get(stop, 0),
+            "distance": len(path)
+        })
+
+    if not candidates:
+        bus["target_stop"] = None
+        bus["path"] = []
+        return False
+
+    # Avoid immediately reversing to the stop this bus just left, unless
+    # that is the only reachable destination.
+    previous_stop = bus.get("previous_stop")
+    forward_candidates = [
+        item for item in candidates
+        if item["stop"] != previous_stop
+    ]
+    if forward_candidates:
+        candidates = forward_candidates
+
+    # Prefer stops not already assigned to another bus.
+    unreserved = [
+        item for item in candidates
+        if item["stop"] not in reserved_stops
+    ]
+    if unreserved:
+        candidates = unreserved
+
+    # Highest passenger queue wins; ties go to the closest reachable stop.
+    # A small per-bus rotation breaks remaining ties so buses spread out.
+    candidates.sort(
+        key=lambda item: (
+            -item["waiting"],
+            item["distance"],
+            (item["stop"][0] * 31 + item["stop"][1] * 17 + bus["id"]) % 97
+        )
+    )
+
+    chosen = candidates[0]
+    bus["target_stop"] = chosen["stop"]
+    bus["path"] = chosen["path"]
+    bus["segment"] = 0
+    bus["progress"] = 0.0
+    bus["position"] = (
+        float(current_stop[0]),
+        float(current_stop[1])
+    )
+
+    print(
+        f"Bus {bus['id']} heading from {current_stop} to "
+        f"{bus['target_stop']} (queue: {chosen['waiting']}).",
+        flush=True
+    )
+    return True
+
+
+def deploy_bus():
+    global money, bus_deployment_index
+
+    stops = get_bus_stops()
+    if len(stops) < 2:
+        print("Build at least two Bus Stops connected by roads first.", flush=True)
+        return False
+
+    if game_mode == "normal" and money < BUS_COST:
+        print("Not enough money to deploy a bus!", flush=True)
+        return False
+
+    # Start buses at different stops in rotation. This prevents every new
+    # bus from spawning on top of the first bus and following it in a line.
+    start_stop = stops[bus_deployment_index % len(stops)]
+    bus_deployment_index += 1
+
+    # If the selected stop is already occupied by a bus, use the least
+    # occupied stop instead.
+    occupied_counts = {
+        stop: sum(1 for other in buses if other.get("current_stop") == stop)
+        for stop in stops
+    }
+    start_stop = min(
+        stops,
+        key=lambda stop: (
+            occupied_counts[stop],
+            (stops.index(stop) - bus_deployment_index) % len(stops)
+        )
+    )
+
+    if game_mode == "normal":
+        money -= BUS_COST
+
+    bus = {
+        "id": len(buses) + 1,
+        "current_stop": start_stop,
+        "previous_stop": None,
+        "target_stop": None,
+        "path": [],
+        "segment": 0,
+        "progress": 0.0,
+        "position": (float(start_stop[0]), float(start_stop[1])),
+        "passengers": 0,
+        "last_processed_stop": None
+    }
+
+    buses.append(bus)
+    handle_bus_stop(bus)
+
+    if not choose_next_bus_stop(bus):
+        buses.remove(bus)
+        if game_mode == "normal":
+            money += BUS_COST
+        print("No connected route could be found for this bus.", flush=True)
+        return False
+
+    print(f"Bus {bus['id']} deployed independently!", flush=True)
+    return True
+
+
+def update_buses(delta_time):
+    global money, bus_trips
+
+    # Work on a copy so each bus updates independently and safely.
+    for bus in list(buses):
+        path = bus.get("path", [])
+        if len(path) < 2:
+            choose_next_bus_stop(bus)
+            path = bus.get("path", [])
+            if len(path) < 2:
+                continue
+
+        movement_remaining = BUS_SPEED * WEATHER_BUS_SPEED[current_weather] * delta_time
+        safety_counter = 0
+
+        while movement_remaining > 0 and safety_counter < 100:
+            safety_counter += 1
+            path = bus["path"]
+
+            if len(path) < 2:
+                break
+
+            next_segment = bus["segment"] + 1
+            if next_segment >= len(path):
+                break
+
+            distance_left = 1.0 - bus["progress"]
+            movement = min(movement_remaining, distance_left)
+            bus["progress"] += movement
+            movement_remaining -= movement
+
+            current_tile = path[bus["segment"]]
+            next_tile = path[next_segment]
+            progress = bus["progress"]
+
+            row = current_tile[0] + (next_tile[0] - current_tile[0]) * progress
+            col = current_tile[1] + (next_tile[1] - current_tile[1]) * progress
+            bus["position"] = (row, col)
+
+            if bus["progress"] >= 1.0 - 1e-9:
+                bus["segment"] = next_segment
+                bus["progress"] = 0.0
+                bus["position"] = (
+                    float(path[next_segment][0]),
+                    float(path[next_segment][1])
+                )
+
+                # Only the destination bus stop completes a trip.
+                if bus["segment"] == len(path) - 1:
+                    arrived_stop = bus["target_stop"]
+                    old_stop = bus["current_stop"]
+                    bus["previous_stop"] = old_stop
+                    bus["current_stop"] = arrived_stop
+                    bus_trips += 1
+
+                    if game_mode == "normal":
+                        money += BUS_REVENUE
+
+                    print(
+                        f"Bus {bus['id']} arrived at {arrived_stop}. "
+                        f"Completed journeys: {bus_trips}",
+                        flush=True
+                    )
+
+                    handle_bus_stop(bus)
+                    choose_next_bus_stop(bus)
+
+                    # The new path starts at the stop just reached. Continue
+                    # any leftover movement next frame, not in a tight loop.
+                    break
+
+
+# Water Statistics
+def get_water_statistics():
+    water_demand = 0
+    water_supply = 0
+    connected_plants = 0
+    disconnected_plants = 0
+
+    for row in range(GRID_ROWS):
+        for col in range(GRID_COLS):
+            name = city_grid[row][col]
+            if name is None:
+                continue
+
+            water_demand += buildings[name]["water"]
+
+            if name == "Water Treatment Plant":
+                if has_adjacent_water(row, col):
+                    plant_supply = 40
+
+                    if current_weather == "Rain":
+                        plant_supply += 20
+                    elif current_weather == "Drought":
+                        plant_supply = 20
+
+                    water_supply += plant_supply
+                    connected_plants += 1
+                else:
+                    disconnected_plants += 1
+
+    water_blocks = sum(sum(1 for value in row if value) for row in water_grid)
+    dam_walls = sum(sum(1 for value in row if value) for row in dam_grid)
+
+    return {
+        "supply": water_supply,
+        "demand": water_demand,
+        "surplus": water_supply - water_demand,
+        "shortage": max(0, water_demand - water_supply),
+        "water_blocks": water_blocks,
+        "dam_walls": dam_walls,
+        "connected_treatment_plants": connected_plants,
+        "disconnected_treatment_plants": disconnected_plants,
+        "shortage_active": water_supply < water_demand
+    }
+
+
+# Energy Statistics
+def get_energy_statistics():
     energy_generated = 0
     energy_consumed = 0
+    hydro_generated = 0
 
-    for row in city_grid:
+    for row in range(GRID_ROWS):
+        for col in range(GRID_COLS):
+            name = city_grid[row][col]
+            if name is None:
+                continue
 
-        for name in row:
+            energy = buildings[name]["energy"]
 
-            if name is not None:
+            # Heatwaves increase energy demand.
+            if current_weather == "Heatwave":
+                if name == "House":
+                    energy -= 2
+                elif name == "Factory":
+                    energy -= 5
+                elif name == "Supermarket":
+                    energy -= 3
+                elif name == "Water Treatment Plant":
+                    energy -= 2
 
-                energy = buildings[name]["energy"]
+            # Storms reduce solar generation.
+            if current_weather == "Storm" and name == "Solar Farm":
+                energy = energy // 2
 
-                if energy > 0:
-                    energy_generated += energy
+            if energy > 0:
+                energy_generated += energy
+            elif energy < 0:
+                energy_consumed += abs(energy)
 
-                elif energy < 0:
-                    energy_consumed += abs(energy)
+            if name == "Hydroelectric Plant" and has_adjacent_dam(row, col):
+                hydro_generated += 30
 
-    energy_surplus = energy_generated - energy_consumed
+    energy_generated += hydro_generated
+    surplus = energy_generated - energy_consumed
 
-    if energy_consumed > 0:
-
-        renewable_percentage = (
-            min(energy_generated, energy_consumed)
-            / energy_consumed
-        ) * 100
-
-    else:
-        renewable_percentage = 0
+    renewable_percentage = (
+        min(energy_generated, energy_consumed) / energy_consumed * 100
+        if energy_consumed > 0 else 0
+    )
 
     return {
         "generated": energy_generated,
         "consumed": energy_consumed,
-        "surplus": energy_surplus,
+        "surplus": surplus,
+        "hydroelectric_generated": hydro_generated,
         "renewable_percentage": renewable_percentage
     }
 
 
-# Power Status
+# Power and Business Status
 def is_power_blackout():
-
-    energy_stats = get_energy_statistics()
-
-    return energy_stats["surplus"] < 0
+    return get_energy_statistics()["surplus"] < 0
 
 
-# Business Efficiency
 def get_business_efficiency():
+    efficiency = 1.0
 
-    if not is_power_blackout():
-        return 1.0
+    if is_power_blackout():
+        efficiency *= DIFFICULTY_SETTINGS[difficulty]
 
-    return DIFFICULTY_SETTINGS[difficulty]["business_efficiency"]
+    if get_water_statistics()["shortage_active"]:
+        efficiency *= 0.5
+
+    return efficiency
 
 
-# Operational Employment
+# Employment
 def get_available_jobs():
-
     available_jobs = 0
-
     blackout = is_power_blackout()
-    business_efficiency = get_business_efficiency()
+    power_efficiency = DIFFICULTY_SETTINGS[difficulty]
+    water_shortage = get_water_statistics()["shortage_active"]
 
-    for row in city_grid:
-
-        for name in row:
-
+    for row in range(GRID_ROWS):
+        for col in range(GRID_COLS):
+            name = city_grid[row][col]
             if name is None:
                 continue
 
-            building = buildings[name]
-            jobs = building["jobs"]
+            jobs = buildings[name]["jobs"]
 
             if blackout and name in ["Factory", "Supermarket"]:
+                jobs = int(jobs * power_efficiency)
 
-                jobs = int(
-                    jobs * business_efficiency
-                )
+            if water_shortage and name in ["Factory", "Supermarket"]:
+                jobs = int(jobs * 0.5)
 
             available_jobs += jobs
 
+    available_jobs += len(buses) * 2
     return available_jobs
 
 
-# City Statistics
+# City Statistics for AI
 def get_city_statistics():
-
-    building_counts = {
-        name: 0 for name in buildings
-    }
+    building_counts = {name: 0 for name in buildings}
 
     for row in city_grid:
-
         for name in row:
-
             if name is not None:
                 building_counts[name] += 1
 
     available_jobs = get_available_jobs()
-
     employed = min(population, available_jobs)
     unemployed = max(0, population - employed)
+    employment_rate = employed / population * 100 if population > 0 else 0
 
-    if population > 0:
-        employment_rate = employed / population * 100
-    else:
-        employment_rate = 0
-
-    energy_stats = get_energy_statistics()
-
-    blackout = energy_stats["surplus"] < 0
-
-    power_status = (
-        "Blackout"
-        if blackout
-        else "Stable"
-    )
+    energy = get_energy_statistics()
+    water = get_water_statistics()
 
     return {
         "map_size": map_size,
         "game_mode": game_mode,
         "difficulty": difficulty,
+        "weather": {
+            "current": current_weather,
+            "time_remaining": round(weather_timer),
+            "effects": {
+                "rain": "Treatment plants produce 50% more water.",
+                "drought": "Treatment plants produce 50% less water.",
+                "heatwave": "Buildings consume additional energy.",
+                "storm": "Solar generation is reduced and buses move slower.",
+                "sunny": "Normal operating conditions."
+            }[current_weather.lower()]
+        },
         "budget": "Unlimited" if game_mode == "free" else money,
         "population": population,
         "pollution": pollution,
-
         "employment": {
             "available_jobs": available_jobs,
             "employed": employed,
             "unemployed": unemployed,
             "employment_rate": round(employment_rate, 1)
         },
-
-        "energy": energy_stats,
-
-        "power_status": power_status,
-        "power_shortage": blackout,
-        "households_powered": not blackout,
-
-        "business_efficiency": round(
-            get_business_efficiency() * 100,
-            1
-        ),
-
+        "energy": energy,
+        "power_status": "Blackout" if energy["surplus"] < 0 else "Stable",
+        "water": water,
+        "water_status": "Shortage" if water["shortage_active"] else "Sufficient",
+        "business_efficiency": round(get_business_efficiency() * 100, 1),
         "buildings": building_counts,
+        "buses": {
+            "active_buses": len(buses),
+            "completed_journeys": bus_trips
+        },
+        "public_transport": {
+            "active_buses": len(buses),
+            "passengers_waiting": sum(bus_stop_passengers.values()),
+            "passengers_on_buses": sum(bus["passengers"] for bus in buses),
+            "passengers_transported": passengers_transported
+        },
         "last_tax_collected": tax_collected
     }
 
 
-# Text Wrapping
-def draw_wrapped_text(
-    surface,
-    message,
-    font,
-    color,
-    x,
-    y,
-    max_width
-):
-
+# Wrapped Text
+def draw_wrapped_text(surface, message, font, color, x, y, max_width):
     words = str(message).split()
     lines = []
     current_line = ""
 
     for word in words:
-
-        test_line = (
-            current_line + " " + word
-            if current_line else word
-        )
-
+        test_line = current_line + " " + word if current_line else word
         if font.size(test_line)[0] <= max_width:
             current_line = test_line
-
         else:
-
             if current_line:
                 lines.append(current_line)
-
             current_line = word
 
     if current_line:
         lines.append(current_line)
 
-    line_height = font.get_linesize() + 3
-
     for line in lines:
-
-        rendered = font.render(line, True, color)
-        surface.blit(rendered, (x, y))
-
-        y += line_height
+        surface.blit(font.render(line, True, color), (x, y))
+        y += font.get_linesize() + 3
 
     return y
 
 
 # Population AI
 def run_population_ai(city_stats):
-
     global ai_result, ai_error, ai_busy
 
     try:
-
         result = analyze_city(city_stats)
-
         with ai_lock:
             ai_result = result
             ai_error = None
-
     except Exception as error:
-
-        print(
-            "POPULATION AI ERROR:",
-            repr(error),
-            flush=True
-        )
-
+        print("POPULATION AI ERROR:", repr(error), flush=True)
         with ai_lock:
             ai_error = str(error)
-
     finally:
-
         with ai_lock:
             ai_busy = False
 
 
 def request_population_ai(city_stats):
-
     global ai_busy, ai_error
 
     with ai_lock:
-
         if ai_busy:
             return False
-
         ai_busy = True
         ai_error = None
 
@@ -447,305 +805,488 @@ def request_population_ai(city_stats):
         args=(city_stats,),
         daemon=True
     )
-
     thread.start()
+    return True
 
+
+# AI Urban Planner
+
+def build_planning_scenario(building_name, row, col):
+    """Create a before/after scenario from the game's actual building rules."""
+    if building_name not in buildings:
+        return None
+    if city_grid[row][col] is not None or water_grid[row][col]:
+        return None
+
+    building = buildings[building_name]
+    energy_before = get_energy_statistics()
+    water_before = get_water_statistics()
+    jobs_before = get_available_jobs()
+
+    projected_population = population + building["population"]
+    projected_pollution = pollution + building["pollution"]
+    projected_jobs = jobs_before + building["jobs"]
+    added_energy_use = max(0, -building["energy"])
+    added_energy_generation = max(0, building["energy"])
+    if current_weather == "Heatwave":
+        added_energy_use += {
+            "House": 2, "Factory": 5, "Supermarket": 3,
+            "Water Treatment Plant": 2
+        }.get(building_name, 0)
+    if current_weather == "Storm" and building_name == "Solar Farm":
+        added_energy_generation = 20
+
+    projected_energy_consumption = energy_before["consumed"] + added_energy_use
+    projected_energy_generation = energy_before["generated"] + added_energy_generation
+    projected_water_demand = water_before["demand"] + building["water"]
+    projected_water_supply = water_before["supply"]
+
+    # New infrastructure only produces resources when correctly connected.
+    if building_name == "Water Treatment Plant" and has_adjacent_water(row, col):
+        added_water = 40
+        if current_weather == "Rain":
+            added_water = 60
+        elif current_weather == "Drought":
+            added_water = 20
+        projected_water_supply += added_water
+    if building_name == "Hydroelectric Plant" and has_adjacent_dam(row, col):
+        projected_energy_generation += 30
+
+    projected_energy_surplus = projected_energy_generation - projected_energy_consumption
+    projected_water_surplus = projected_water_supply - projected_water_demand
+    projected_employed = min(projected_population, projected_jobs)
+    projected_unemployed = max(0, projected_population - projected_employed)
+
+    warnings = []
+    if projected_energy_surplus < 0:
+        warnings.append("The city would have an energy deficit / blackout.")
+    if projected_water_surplus < 0:
+        warnings.append("The city would have a water shortage.")
+    if projected_pollution > pollution:
+        warnings.append("Pollution would increase.")
+    if projected_unemployed > max(0, population - min(population, jobs_before)):
+        warnings.append("Unemployment would increase.")
+    if building_name == "Water Treatment Plant" and not has_adjacent_water(row, col):
+        warnings.append("This treatment plant has no adjacent water block, so it produces no water.")
+    if building_name == "Hydroelectric Plant" and not has_adjacent_dam(row, col):
+        warnings.append("This hydroelectric plant has no adjacent dam wall, so it produces no power.")
+
+    return {
+        "building": building_name,
+        "location": {"row": row + 1, "column": col + 1},
+        "cost": building["cost"],
+        "before": {
+            "population": population,
+            "pollution": pollution,
+            "jobs": jobs_before,
+            "energy_surplus": energy_before["surplus"],
+            "water_surplus": water_before["surplus"]
+        },
+        "after": {
+            "population": projected_population,
+            "pollution": projected_pollution,
+            "jobs": projected_jobs,
+            "energy_surplus": projected_energy_surplus,
+            "water_surplus": projected_water_surplus,
+            "unemployed": projected_unemployed
+        },
+        "changes": {
+            "population": building["population"],
+            "pollution": building["pollution"],
+            "jobs": building["jobs"],
+            "energy": building["energy"],
+            "water_demand": building["water"]
+        },
+        "warnings": warnings,
+        "weather": current_weather,
+        "instruction": (
+            "Act as the SUPERCITY AI Urban Planner. Evaluate this proposed building using only the supplied before/after simulation values. "
+            "Explain the trade-offs, identify the most important risk (if any), and give one practical recommendation. "
+            "Do not invent numbers. Be concise and address the player directly."
+        )
+    }
+
+def run_planner_ai(scenario, stats_snapshot, generation):
+    global planner_result, planner_error, planner_busy
+
+    try:
+        stats_snapshot["AI_URBAN_PLANNER_SCENARIO"] = scenario
+        stats_snapshot["AI_URBAN_PLANNER_INSTRUCTION"] = scenario["instruction"]
+
+        result = analyze_city(stats_snapshot)
+
+        with ai_lock:
+            if generation == planner_generation:
+                planner_result = result
+                planner_error = None
+
+    except Exception as error:
+        with ai_lock:
+            if generation == planner_generation:
+                planner_error = str(error)
+                planner_result = None
+
+    finally:
+        with ai_lock:
+            if generation == planner_generation:
+                planner_busy = False
+
+def request_planner_ai(building_name, row, col):
+    global planner_busy, planner_error, planner_result, planner_scenario
+    scenario = build_planning_scenario(building_name, row, col)
+    if scenario is None:
+        return False
+    with ai_lock:
+        if planner_busy:
+            return False
+        planner_busy = True
+        planner_error = None
+        planner_result = None
+        planner_scenario = scenario
+    threading.Thread(target=run_planner_ai, args=(scenario,), daemon=True).start()
     return True
 
 
 # Reset City
 def start_new_city():
-
-    global city_grid
+    global city_grid, water_grid, dam_grid
     global money, population, pollution
+    global current_weather, weather_timer
     global tax_collected, last_tax_time
-    global selected_building
+    global selected_building, tool_message
     global ai_scroll, ai_last_request
     global ai_result, ai_error
+    global buses, bus_trips, bus_deployment_index
+    global planner_generation
+    global planner_busy, planner_result, planner_error, planner_scenario
 
-    GRID_COLS, GRID_ROWS, TILE_SIZE = MAP_SIZES[map_size]
-
-    city_grid = [
-        [None for col in range(GRID_COLS)]
-        for row in range(GRID_ROWS)
-    ]
+    city_grid = [[None for _ in range(GRID_COLS)] for _ in range(GRID_ROWS)]
+    water_grid = [[False for _ in range(GRID_COLS)] for _ in range(GRID_ROWS)]
+    dam_grid = [[False for _ in range(GRID_COLS)] for _ in range(GRID_ROWS)]
 
     money = 1200
     population = 0
     pollution = 0
+    current_weather = "Sunny"
+    weather_timer = WEATHER_DURATION
     tax_collected = 0
-
     last_tax_time = pygame.time.get_ticks()
 
     selected_building = "House"
+    tool_message = "Selected tool: House"
+    buses = []
+    bus_trips = 0
+    bus_deployment_index = 0
+    reset_passengers()
+
     ai_scroll = 0
+    ai_last_request = 0
 
     with ai_lock:
         ai_result = None
         ai_error = None
+        planner_generation += 1
+        planner_busy = False
+        planner_result = None
+        planner_error = None
+        planner_scenario = None
 
-    ai_last_request = 0
 
+# Place Building
+def place_building(row, col):
+    global money, population, pollution
+
+    if city_grid[row][col] is not None or water_grid[row][col]:
+        return
+
+    if selected_building == "Bus Stop" and not has_adjacent_road(row, col):
+        print("Bus Stop must be placed beside a road!", flush=True)
+        return
+
+    building = buildings[selected_building]
+    cost = building["cost"]
+
+    if game_mode == "normal" and money < cost:
+        print("Not enough money!", flush=True)
+        return
+
+    city_grid[row][col] = selected_building
+
+    if game_mode == "normal":
+        money -= cost
+
+    population += building["population"]
+    pollution += building["pollution"]
+
+    if selected_building == "Bus Stop":
+        bus_stop_passengers[(row, col)] = 0
+
+    print("Placed:", selected_building, flush=True)
+
+
+# Place Water
+def place_water(row, col):
+    global money
+
+    if city_grid[row][col] is not None or water_grid[row][col]:
+        return
+
+    if game_mode == "normal" and money < WATER_BLOCK_COST:
+        print("Not enough money!", flush=True)
+        return
+
+    water_grid[row][col] = True
+
+    if game_mode == "normal":
+        money -= WATER_BLOCK_COST
+
+
+# Place Dam
+def place_dam(row, col):
+    global money
+
+    if not water_grid[row][col]:
+        print("Dam Walls must be placed on Water Blocks!", flush=True)
+        return
+
+    if dam_grid[row][col]:
+        return
+
+    if game_mode == "normal" and money < DAM_WALL_COST:
+        print("Not enough money!", flush=True)
+        return
+
+    dam_grid[row][col] = True
+
+    if game_mode == "normal":
+        money -= DAM_WALL_COST
+
+
+# Delete Tile
+def delete_tile(row, col):
+    global money, population, pollution
+
+    if dam_grid[row][col]:
+        dam_grid[row][col] = False
+        if game_mode == "normal":
+            money += DAM_WALL_COST // 2
+        return
+
+    if water_grid[row][col]:
+        water_grid[row][col] = False
+        if game_mode == "normal":
+            money += WATER_BLOCK_COST // 2
+        return
+
+    name = city_grid[row][col]
+    if name is not None:
+        building = buildings[name]
+
+        if game_mode == "normal":
+            money += building["cost"] // 2
+
+        population -= building["population"]
+        pollution -= building["pollution"]
+        city_grid[row][col] = None
+
+        if name == "Bus Stop":
+            sync_bus_stops()
+
+        print("Deleted:", name, flush=True)
+
+
+# Keyboard Handler
+def handle_game_key(event):
+    global selected_building, ai_last_request, ai_scroll
+    global tool_message, tool_message_time
+
+    global planner_mode
+
+    if event.key == pygame.K_p:
+        planner_mode = not planner_mode
+        tool_message = "AI Planner: click an empty tile to evaluate" if planner_mode else "AI Planner closed"
+        tool_message_time = time.monotonic()
+        return
+
+    if event.key == pygame.K_v:
+        if deploy_bus():
+            tool_message = "Bus deployed!"
+        else:
+            tool_message = "Bus deployment failed. Check the console."
+        tool_message_time = time.monotonic()
+        return
+
+    if event.key in KEY_TO_TOOL:
+        selected_building = KEY_TO_TOOL[event.key]
+        tool_message = f"Selected tool: {selected_building}"
+        tool_message_time = time.monotonic()
+        print(tool_message, flush=True)
+        return
+
+    if event.key == pygame.K_r:
+        if request_population_ai(get_city_statistics()):
+            ai_last_request = time.monotonic()
+            ai_scroll = 0
+            print("Population AI refresh requested!", flush=True)
+        else:
+            print("Population AI is already analyzing.", flush=True)
+
+
+# Start New Game
+start_new_city()
+
+def update_weather(delta_time):
+    global current_weather, weather_timer
+
+    weather_timer -= delta_time
+
+    if weather_timer <= 0:
+        possible_weather = [
+            "Sunny",
+            "Rain",
+            "Drought",
+            "Heatwave",
+            "Storm"
+        ]
+
+        if current_weather in possible_weather:
+            possible_weather.remove(current_weather)
+
+        current_weather = random.choice(possible_weather)
+        weather_timer = WEATHER_DURATION
+
+        print("Weather changed to:", current_weather)
 
 # Main Loop
 running = True
 
 while running:
-
     WIDTH, HEIGHT = screen.get_size()
+    delta_time = clock.get_time() / 1000.0
 
     for event in pygame.event.get():
-
         if event.type == pygame.QUIT:
             running = False
 
-        # Mouse Wheel Scrolling
-        if event.type == pygame.MOUSEWHEEL and game_state == "game":
-
-            grid_x, grid_y, tile_size, ai_panel = get_game_layout()
-
-            if ai_panel.collidepoint(pygame.mouse.get_pos()):
-
-                ai_scroll -= event.y * AI_SCROLL_SPEED
-                ai_scroll = max(0, ai_scroll)
-
-        # Keyboard Controls
         if event.type == pygame.KEYDOWN and game_state == "game":
+            handle_game_key(event)
 
-            grid_x, grid_y, tile_size, ai_panel = get_game_layout()
+            _, _, _, ai_panel = get_game_layout()
+            if ai_panel.collidepoint(pygame.mouse.get_pos()):
+                if event.key == pygame.K_PAGEUP:
+                    ai_scroll = max(0, ai_scroll - 150)
+                elif event.key == pygame.K_PAGEDOWN:
+                    ai_scroll += 150
+                elif event.key == pygame.K_UP:
+                    ai_scroll = max(0, ai_scroll - 50)
+                elif event.key == pygame.K_DOWN:
+                    ai_scroll += 50
 
-            mouse_over_ai = ai_panel.collidepoint(
-                pygame.mouse.get_pos()
-            )
+        if event.type == pygame.MOUSEWHEEL and game_state == "game":
+            _, _, _, ai_panel = get_game_layout()
+            if ai_panel.collidepoint(pygame.mouse.get_pos()):
+                ai_scroll = max(0, ai_scroll - event.y * AI_SCROLL_SPEED)
 
-            if event.key == pygame.K_PAGEUP and mouse_over_ai:
-                ai_scroll = max(0, ai_scroll - 150)
-
-            elif event.key == pygame.K_PAGEDOWN and mouse_over_ai:
-                ai_scroll += 150
-
-            elif event.key == pygame.K_UP and mouse_over_ai:
-                ai_scroll = max(0, ai_scroll - 50)
-
-            elif event.key == pygame.K_DOWN and mouse_over_ai:
-                ai_scroll += 50
-
-            elif event.key == pygame.K_r:
-
-                if request_population_ai(get_city_statistics()):
-
-                    ai_last_request = time.monotonic()
-                    ai_scroll = 0
-
-                    print("Population AI refresh requested!")
-
-                else:
-                    print("Population AI is already analyzing.")
-
-            elif event.key == pygame.K_1:
-                selected_building = "House"
-
-            elif event.key == pygame.K_2:
-                selected_building = "Park"
-
-            elif event.key == pygame.K_3:
-                selected_building = "Factory"
-
-            elif event.key == pygame.K_4:
-                selected_building = "Solar Farm"
-
-            elif event.key == pygame.K_5:
-                selected_building = "Road"
-
-            elif event.key == pygame.K_6:
-                selected_building = "Supermarket"
-
-            elif event.key == pygame.K_0:
-                selected_building = "Delete"
-
-        # Mouse Clicks
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-
             if game_state == "menu":
-
-                normal_button = pygame.Rect(
-                    WIDTH // 2 - 150,
-                    HEIGHT // 2 + 55,
-                    300,
-                    60
-                )
-
-                free_button = pygame.Rect(
-                    WIDTH // 2 - 150,
-                    HEIGHT // 2 + 130,
-                    300,
-                    60
-                )
+                normal_button = pygame.Rect(WIDTH // 2 - 150, HEIGHT // 2 + 55, 300, 60)
+                free_button = pygame.Rect(WIDTH // 2 - 150, HEIGHT // 2 + 130, 300, 60)
 
                 if normal_button.collidepoint(event.pos):
-
                     game_mode = "normal"
                     game_state = "difficulty"
-
                 elif free_button.collidepoint(event.pos):
-
                     game_mode = "free"
                     game_state = "difficulty"
 
             elif game_state == "difficulty":
-
                 difficulty_buttons = {
-                    "Easy": pygame.Rect(
-                        WIDTH // 2 - 330,
-                        HEIGHT // 2 + 65,
-                        200,
-                        90
-                    ),
-                    "Medium": pygame.Rect(
-                        WIDTH // 2 - 100,
-                        HEIGHT // 2 + 65,
-                        200,
-                        90
-                    ),
-                    "Hard": pygame.Rect(
-                        WIDTH // 2 + 130,
-                        HEIGHT // 2 + 65,
-                        200,
-                        90
-                    )
+                    "Easy": pygame.Rect(WIDTH // 2 - 330, HEIGHT // 2 + 65, 200, 90),
+                    "Medium": pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 + 65, 200, 90),
+                    "Hard": pygame.Rect(WIDTH // 2 + 130, HEIGHT // 2 + 65, 200, 90)
                 }
 
                 for level, button in difficulty_buttons.items():
-
                     if button.collidepoint(event.pos):
-
                         difficulty = level
                         game_state = "size"
                         break
 
             elif game_state == "size":
-
                 size_buttons = {
-                    "Small": pygame.Rect(
-                        WIDTH // 2 - 330,
-                        HEIGHT // 2 + 80,
-                        200,
-                        75
-                    ),
-                    "Medium": pygame.Rect(
-                        WIDTH // 2 - 100,
-                        HEIGHT // 2 + 80,
-                        200,
-                        75
-                    ),
-                    "Big": pygame.Rect(
-                        WIDTH // 2 + 130,
-                        HEIGHT // 2 + 80,
-                        200,
-                        75
-                    )
+                    "Small": pygame.Rect(WIDTH // 2 - 330, HEIGHT // 2 + 80, 200, 75),
+                    "Medium": pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 + 80, 200, 75),
+                    "Big": pygame.Rect(WIDTH // 2 + 130, HEIGHT // 2 + 80, 200, 75)
                 }
 
                 for size, button in size_buttons.items():
-
                     if button.collidepoint(event.pos):
-
                         map_size = size
-
                         GRID_COLS, GRID_ROWS, TILE_SIZE = MAP_SIZES[size]
-
                         start_new_city()
-
                         game_state = "game"
-
                         break
 
             elif game_state == "game":
-
                 grid_x, grid_y, tile_size, ai_panel = get_game_layout()
 
-                mouse_x, mouse_y = event.pos
-
-                # Ignore clicks inside the AI report
                 if ai_panel.collidepoint(event.pos):
                     continue
 
-                col = (mouse_x - grid_x) // tile_size
-                row = (mouse_y - grid_y) // tile_size
-
                 grid_rect = pygame.Rect(
-                    grid_x,
-                    grid_y,
+                    grid_x, grid_y,
                     GRID_COLS * tile_size,
                     GRID_ROWS * tile_size
                 )
 
                 if grid_rect.collidepoint(event.pos):
+                    col = (event.pos[0] - grid_x) // tile_size
+                    row = (event.pos[1] - grid_y) // tile_size
 
-                    existing_building = city_grid[row][col]
+                    if not (0 <= row < GRID_ROWS and 0 <= col < GRID_COLS):
+                        continue
 
-                    if selected_building == "Delete":
+                    if planner_mode:
+                        if selected_building in buildings:
+                            if request_planner_ai(selected_building, row, col):
+                                tool_message = f"AI evaluating {selected_building}..."
+                                tool_message_time = time.monotonic()
+                            else:
+                                tool_message = "Cannot evaluate that tile or planner is busy."
+                                tool_message_time = time.monotonic()
+                        else:
+                            tool_message = "Select a building first, then press P."
+                            tool_message_time = time.monotonic()
+                        planner_mode = False
+                    elif selected_building == "Delete":
+                        delete_tile(row, col)
+                    elif selected_building == "Water Block":
+                        place_water(row, col)
+                    elif selected_building == "Dam Wall":
+                        place_dam(row, col)
+                    else:
+                        place_building(row, col)
 
-                        if existing_building is not None:
+    # Update Simulation
+    if game_state == "game":
+        update_weather(delta_time)
+        update_passenger_generation(delta_time)
+        update_buses(delta_time)
 
-                            building = buildings[existing_building]
-
-                            if game_mode == "normal":
-                                money += building["cost"] // 2
-
-                            population -= building["population"]
-                            pollution -= building["pollution"]
-
-                            city_grid[row][col] = None
-
-                    elif existing_building is None:
-
-                        building = buildings[selected_building]
-                        cost = building["cost"]
-
-                        if game_mode == "free" or money >= cost:
-
-                            city_grid[row][col] = selected_building
-
-                            if game_mode == "normal":
-                                money -= cost
-
-                            population += building["population"]
-                            pollution += building["pollution"]
-
-    # Employment Calculation
+    # Employment
     available_jobs = get_available_jobs()
-
     employed = min(population, available_jobs)
-
     unemployed = max(0, population - employed)
-
-    if population > 0:
-        employment_rate = (employed / population) * 100
-    else:
-        employment_rate = 0
+    employment_rate = employed / population * 100 if population > 0 else 0
 
     # Tax Collection
     current_time = pygame.time.get_ticks()
-
     if game_state == "game" and current_time - last_tax_time >= TAX_INTERVAL:
-
-        supermarket_count = sum(
-            row.count("Supermarket") for row in city_grid
-        )
-
-        # Blackouts reduce supermarket operating capacity
-        business_efficiency = get_business_efficiency()
-
+        supermarket_count = sum(row.count("Supermarket") for row in city_grid)
         customers = min(
             population,
-            int(
-                supermarket_count
-                * CUSTOMERS_PER_SUPERMARKET
-                * business_efficiency
-            )
+            int(supermarket_count * CUSTOMERS_PER_SUPERMARKET * get_business_efficiency())
         )
-
         tax_collected = customers * TAX_PER_CUSTOMER
 
         if game_mode == "normal":
@@ -753,733 +1294,387 @@ while running:
 
         last_tax_time = current_time
 
-    # Automatic AI Population Updates
+    # Automatic AI Updates
     if game_state == "game":
-
         current_ai_time = time.monotonic()
-
         if current_ai_time - ai_last_request >= AI_UPDATE_INTERVAL:
-
-            city_stats = get_city_statistics()
-
-            if request_population_ai(city_stats):
+            if request_population_ai(get_city_statistics()):
                 ai_last_request = current_ai_time
 
-    # Screen Background
+    # Draw Background
     screen.fill(BACKGROUND)
 
     # Main Menu
     if game_state == "menu":
-
         title = title_font.render("SUPERCITY", True, WHITE)
+        subtitle = subtitle_font.render("BUILD SMART. LIVE GREEN.", True, GREEN)
+        tagline = small_font.render("Create a city. Protect its future.", True, MUTED)
 
-        subtitle = subtitle_font.render(
-            "BUILD SMART. LIVE GREEN.",
-            True,
-            GREEN
-        )
+        screen.blit(title, (WIDTH // 2 - title.get_width() // 2, HEIGHT // 2 - 160))
+        screen.blit(subtitle, (WIDTH // 2 - subtitle.get_width() // 2, HEIGHT // 2 - 75))
+        screen.blit(tagline, (WIDTH // 2 - tagline.get_width() // 2, HEIGHT // 2 - 25))
 
-        tagline = small_font.render(
-            "Create a city. Protect its future.",
-            True,
-            MUTED
-        )
+        normal_button = pygame.Rect(WIDTH // 2 - 150, HEIGHT // 2 + 55, 300, 60)
+        free_button = pygame.Rect(WIDTH // 2 - 150, HEIGHT // 2 + 130, 300, 60)
 
-        screen.blit(title, (
-            WIDTH // 2 - title.get_width() // 2,
-            HEIGHT // 2 - 160
-        ))
+        pygame.draw.rect(screen, GREEN, normal_button, border_radius=12)
+        pygame.draw.rect(screen, PANEL, free_button, border_radius=12)
 
-        screen.blit(subtitle, (
-            WIDTH // 2 - subtitle.get_width() // 2,
-            HEIGHT // 2 - 75
-        ))
+        normal_text = subtitle_font.render("NORMAL MODE", True, BACKGROUND)
+        free_text = subtitle_font.render("FREE RUN", True, WHITE)
 
-        screen.blit(tagline, (
-            WIDTH // 2 - tagline.get_width() // 2,
-            HEIGHT // 2 - 25
-        ))
-
-        pygame.draw.rect(
-            screen,
-            GREEN,
-            (WIDTH // 2 - 150, HEIGHT // 2 + 35, 300, 4),
-            border_radius=2
-        )
-
-        normal_button = pygame.Rect(
-            WIDTH // 2 - 150,
-            HEIGHT // 2 + 55,
-            300,
-            60
-        )
-
-        free_button = pygame.Rect(
-            WIDTH // 2 - 150,
-            HEIGHT // 2 + 130,
-            300,
-            60
-        )
-
-        pygame.draw.rect(
-            screen,
-            GREEN,
-            normal_button,
-            border_radius=12
-        )
-
-        normal_text = subtitle_font.render(
-            "NORMAL MODE",
-            True,
-            BACKGROUND
-        )
-
-        screen.blit(normal_text, (
-            normal_button.centerx - normal_text.get_width() // 2,
-            normal_button.centery - normal_text.get_height() // 2
-        ))
-
-        pygame.draw.rect(
-            screen,
-            PANEL,
-            free_button,
-            border_radius=12
-        )
-
-        free_text = subtitle_font.render(
-            "FREE RUN",
-            True,
-            WHITE
-        )
-
-        screen.blit(free_text, (
-            free_button.centerx - free_text.get_width() // 2,
-            free_button.centery - free_text.get_height() // 2
-        ))
+        screen.blit(normal_text, (normal_button.centerx - normal_text.get_width() // 2,
+                                  normal_button.centery - normal_text.get_height() // 2))
+        screen.blit(free_text, (free_button.centerx - free_text.get_width() // 2,
+                                free_button.centery - free_text.get_height() // 2))
 
     # Difficulty Menu
     elif game_state == "difficulty":
+        title = title_font.render("CHOOSE DIFFICULTY", True, WHITE)
+        subtitle = subtitle_font.render("How challenging should your city be?", True, GREEN)
 
-        title = title_font.render(
-            "CHOOSE DIFFICULTY",
-            True,
-            WHITE
-        )
-
-        screen.blit(title, (
-            WIDTH // 2 - title.get_width() // 2,
-            HEIGHT // 2 - 150
-        ))
-
-        subtitle = subtitle_font.render(
-            "How challenging should your city be?",
-            True,
-            GREEN
-        )
-
-        screen.blit(subtitle, (
-            WIDTH // 2 - subtitle.get_width() // 2,
-            HEIGHT // 2 - 65
-        ))
+        screen.blit(title, (WIDTH // 2 - title.get_width() // 2, HEIGHT // 2 - 150))
+        screen.blit(subtitle, (WIDTH // 2 - subtitle.get_width() // 2, HEIGHT // 2 - 65))
 
         difficulty_buttons = {
-            "Easy": pygame.Rect(
-                WIDTH // 2 - 330,
-                HEIGHT // 2 + 65,
-                200,
-                90
-            ),
-            "Medium": pygame.Rect(
-                WIDTH // 2 - 100,
-                HEIGHT // 2 + 65,
-                200,
-                90
-            ),
-            "Hard": pygame.Rect(
-                WIDTH // 2 + 130,
-                HEIGHT // 2 + 65,
-                200,
-                90
-            )
+            "Easy": pygame.Rect(WIDTH // 2 - 330, HEIGHT // 2 + 65, 200, 90),
+            "Medium": pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 + 65, 200, 90),
+            "Hard": pygame.Rect(WIDTH // 2 + 130, HEIGHT // 2 + 65, 200, 90)
         }
-
-        descriptions = {
-            "Easy": "25% job loss",
-            "Medium": "50% job loss",
-            "Hard": "Businesses shut down"
-        }
-
-        colors = {
-            "Easy": GREEN,
-            "Medium": YELLOW,
-            "Hard": RED
-        }
+        descriptions = {"Easy": "25% job loss", "Medium": "50% job loss", "Hard": "Businesses shut down"}
+        colors = {"Easy": GREEN, "Medium": YELLOW, "Hard": RED}
 
         for level, button in difficulty_buttons.items():
+            pygame.draw.rect(screen, PANEL, button, border_radius=12)
+            pygame.draw.rect(screen, colors[level], button, width=3, border_radius=12)
 
-            pygame.draw.rect(
-                screen,
-                PANEL,
-                button,
-                border_radius=12
-            )
+            level_text = subtitle_font.render(level.upper(), True, colors[level])
+            description_text = small_font.render(descriptions[level], True, WHITE)
 
-            pygame.draw.rect(
-                screen,
-                colors[level],
-                button,
-                width=3,
-                border_radius=12
-            )
-
-            level_text = subtitle_font.render(
-                level.upper(),
-                True,
-                colors[level]
-            )
-
-            description_text = small_font.render(
-                descriptions[level],
-                True,
-                WHITE
-            )
-
-            screen.blit(level_text, (
-                button.centerx - level_text.get_width() // 2,
-                button.y + 17
-            ))
-
-            screen.blit(description_text, (
-                button.centerx - description_text.get_width() // 2,
-                button.y + 55
-            ))
+            screen.blit(level_text, (button.centerx - level_text.get_width() // 2, button.y + 17))
+            screen.blit(description_text, (button.centerx - description_text.get_width() // 2,
+                                           button.y + 55))
 
     # Map Size Menu
     elif game_state == "size":
-
-        title = title_font.render(
-            "CHOOSE MAP SIZE",
-            True,
-            WHITE
-        )
-
-        screen.blit(title, (
-            WIDTH // 2 - title.get_width() // 2,
-            HEIGHT // 2 - 130
-        ))
-
+        title = title_font.render("CHOOSE MAP SIZE", True, WHITE)
         subtitle = subtitle_font.render(
-            f"Difficulty: {difficulty}  |  How big will your city be?",
-            True,
-            GREEN
+            f"Difficulty: {difficulty} | How big will your city be?", True, GREEN
         )
 
-        screen.blit(subtitle, (
-            WIDTH // 2 - subtitle.get_width() // 2,
-            HEIGHT // 2 - 35
-        ))
+        screen.blit(title, (WIDTH // 2 - title.get_width() // 2, HEIGHT // 2 - 130))
+        screen.blit(subtitle, (WIDTH // 2 - subtitle.get_width() // 2, HEIGHT // 2 - 35))
 
         size_buttons = {
-            "Small": pygame.Rect(
-                WIDTH // 2 - 330,
-                HEIGHT // 2 + 80,
-                200,
-                75
-            ),
-            "Medium": pygame.Rect(
-                WIDTH // 2 - 100,
-                HEIGHT // 2 + 80,
-                200,
-                75
-            ),
-            "Big": pygame.Rect(
-                WIDTH // 2 + 130,
-                HEIGHT // 2 + 80,
-                200,
-                75
-            )
+            "Small": pygame.Rect(WIDTH // 2 - 330, HEIGHT // 2 + 80, 200, 75),
+            "Medium": pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 + 80, 200, 75),
+            "Big": pygame.Rect(WIDTH // 2 + 130, HEIGHT // 2 + 80, 200, 75)
         }
 
         for size, button in size_buttons.items():
-
-            pygame.draw.rect(
-                screen,
-                PANEL,
-                button,
-                border_radius=12
-            )
-
-            size_text = subtitle_font.render(
-                size.upper(),
-                True,
-                WHITE
-            )
-
-            screen.blit(size_text, (
-                button.centerx - size_text.get_width() // 2,
-                button.centery - size_text.get_height() // 2
-            ))
+            pygame.draw.rect(screen, PANEL, button, border_radius=12)
+            size_text = subtitle_font.render(size.upper(), True, WHITE)
+            screen.blit(size_text, (button.centerx - size_text.get_width() // 2,
+                                    button.centery - size_text.get_height() // 2))
 
     # Main Game
     elif game_state == "game":
-
         grid_x, grid_y, tile_size, ai_panel = get_game_layout()
-
         energy_stats = get_energy_statistics()
-
+        water_stats = get_water_statistics()
         blackout = energy_stats["surplus"] < 0
+        water_shortage = water_stats["shortage_active"]
 
-        # City Title
-        city_title = title_font.render(
-            "YOUR CITY",
-            True,
-            WHITE
-        )
+        # Top Dashboard: two compact rows, no overlapping labels.
+        city_title = subtitle_font.render("SUPERCITY", True, WHITE)
+        screen.blit(city_title, (30, 12))
 
-        screen.blit(city_title, (30, 20))
+        difficulty_text = small_font.render(f"Difficulty: {difficulty}", True, YELLOW)
+        screen.blit(difficulty_text, (180, 17))
 
-        difficulty_text = small_font.render(
-            f"Difficulty: {difficulty.upper()}",
-            True,
-            YELLOW
-        )
+        money_label = f"Budget: ${money:,}" if game_mode == "normal" else "Budget: UNLIMITED"
+        screen.blit(small_font.render(money_label, True, GREEN), (350, 17))
+        screen.blit(small_font.render(f"Population: {population}", True, WHITE), (570, 17))
+        screen.blit(small_font.render(f"Pollution: {pollution}", True, WHITE), (770, 17))
 
-        screen.blit(difficulty_text, (30, 65))
+        screen.blit(small_font.render(f"Jobs: {available_jobs}", True, GREEN), (30, 48))
+        screen.blit(small_font.render(f"Employed: {employed}", True, WHITE), (170, 48))
+        screen.blit(small_font.render(f"Unemployed: {unemployed}", True, WHITE), (330, 48))
+        screen.blit(small_font.render(f"Employment: {employment_rate:.1f}%", True, GREEN), (530, 48))
 
-        # Main Statistics
-        if game_mode == "normal":
-
-            money_text = subtitle_font.render(
-                f"Budget: ${money:,}",
-                True,
-                GREEN
-            )
-
-        else:
-
-            money_text = subtitle_font.render(
-                "Budget: UNLIMITED",
-                True,
-                GREEN
-            )
-
-        screen.blit(money_text, (30, 100))
-
-        population_text = subtitle_font.render(
-            f"Population: {population}",
-            True,
-            WHITE
-        )
-
-        screen.blit(population_text, (350, 100))
-
-        pollution_text = subtitle_font.render(
-            f"Pollution: {pollution}",
-            True,
-            WHITE
-        )
-
-        screen.blit(pollution_text, (680, 100))
-
-        # Employment Statistics
-        jobs_text = small_font.render(
-            f"Available Jobs: {available_jobs}",
-            True,
-            GREEN
-        )
-
-        screen.blit(jobs_text, (30, 140))
-
-        employed_text = small_font.render(
-            f"Employed: {employed}",
-            True,
-            WHITE
-        )
-
-        screen.blit(employed_text, (260, 140))
-
-        unemployed_text = small_font.render(
-            f"Unemployed: {unemployed}",
-            True,
-            WHITE
-        )
-
-        screen.blit(unemployed_text, (450, 140))
-
-        rate_text = small_font.render(
-            f"Employment: {employment_rate:.1f}%",
-            True,
-            GREEN
-        )
-
-        screen.blit(rate_text, (680, 140))
-
-        # Energy Dashboard
-        generated_text = small_font.render(
-            f"Generated: {energy_stats['generated']} units",
-            True,
-            GREEN
-        )
-
-        screen.blit(generated_text, (30, 175))
-
-        consumed_text = small_font.render(
-            f"Consumed: {energy_stats['consumed']} units",
-            True,
-            WHITE
-        )
-
-        screen.blit(consumed_text, (260, 175))
+        # Energy row
+        screen.blit(small_font.render(f"Energy generated: {energy_stats['generated']}", True, GREEN), (30, 82))
+        screen.blit(small_font.render(f"Consumed: {energy_stats['consumed']}", True, WHITE), (250, 82))
 
         surplus = energy_stats["surplus"]
-
         if surplus > 0:
-            balance_label = "Surplus"
-            balance_color = GREEN
-
+            balance_label, balance_color = f"Surplus: {surplus}", GREEN
         elif surplus < 0:
-            balance_label = "Shortage"
-            balance_color = RED
-
+            balance_label, balance_color = f"Shortage: {abs(surplus)}", RED
         else:
-            balance_label = "Balanced"
-            balance_color = WHITE
+            balance_label, balance_color = "Balanced", WHITE
 
-        balance_text = small_font.render(
-            f"{balance_label}: {abs(surplus)} units",
-            True,
-            balance_color
-        )
+        screen.blit(small_font.render(balance_label, True, balance_color), (430, 82))
+        screen.blit(small_font.render("POWER: BLACKOUT" if blackout else "POWER: STABLE",
+                                      True, RED if blackout else GREEN), (590, 82))
+        screen.blit(small_font.render(f"Renewable: {energy_stats['renewable_percentage']:.1f}%",
+                                      True, GREEN), (790, 82))
 
-        screen.blit(balance_text, (510, 175))
+        # Water row
+        screen.blit(small_font.render(f"Water supply: {water_stats['supply']}", True, BLUE), (30, 115))
+        screen.blit(small_font.render(f"Water demand: {water_stats['demand']}", True, WHITE), (230, 115))
+        screen.blit(small_font.render("WATER: SHORTAGE" if water_shortage else "WATER: SUFFICIENT",
+                                      True, RED if water_shortage else GREEN), (440, 115))
+        screen.blit(small_font.render(f"Hydro: {energy_stats['hydroelectric_generated']}",
+                                      True, BLUE), (700, 115))
 
-        # Power Status
-        if blackout:
+        weather_colors = {
+            "Sunny": YELLOW,
+            "Rain": BLUE,
+            "Drought": (220, 150, 70),
+            "Heatwave": RED,
+            "Storm": (170, 150, 220)
+        }
+        weather_label = f"Weather: {current_weather} ({weather_timer:.0f}s)"
+        screen.blit(small_font.render(weather_label, True, weather_colors[current_weather]),
+                    (820, 115))
 
-            power_label = "POWER: BLACKOUT"
-            power_color = RED
+        # Tool and passenger status strip
+        screen.blit(small_font.render(f"Selected: {selected_building.upper()}", True, YELLOW), (30, 155))
+        waiting_count = sum(bus_stop_passengers.values())
+        onboard_count = sum(bus["passengers"] for bus in buses)
+        screen.blit(small_font.render(f"Waiting: {waiting_count}", True, WHITE), (300, 155))
+        screen.blit(small_font.render(f"On buses: {onboard_count}", True, YELLOW), (440, 155))
+        screen.blit(small_font.render(f"Transported: {passengers_transported}", True, GREEN), (580, 155))
+        screen.blit(small_font.render(f"Buses: {len(buses)} | Journeys: {bus_trips}",
+                                      True, WHITE), (790, 155))
 
-        else:
+        if planner_mode:
+            planner_hint = f"PLANNER MODE: Click an empty tile to predict placing {selected_building}."
+            screen.blit(small_font.render(planner_hint, True, YELLOW), (30, 185))
+        elif time.monotonic() - tool_message_time < 3:
+            screen.blit(small_font.render(tool_message, True, GREEN), (30, 185))
 
-            power_label = "POWER: STABLE"
-            power_color = GREEN
-
-        power_text = small_font.render(
-            power_label,
-            True,
-            power_color
-        )
-
-        screen.blit(power_text, (30, 195))
-
-        renewable_text = small_font.render(
-            f"Renewable: {energy_stats['renewable_percentage']:.1f}%",
-            True,
-            GREEN
-        )
-
-        screen.blit(renewable_text, (510, 195))
-
-        # AI Population Report
-        pygame.draw.rect(
-            screen,
-            PANEL,
-            ai_panel,
-            border_radius=10
-        )
-
+        # Population AI Panel
+        pygame.draw.rect(screen, PANEL, ai_panel, border_radius=10)
         panel_x = ai_panel.x + 12
         panel_width = ai_panel.width - 28
 
-        ai_title = subtitle_font.render(
-            "POPULATION AI",
-            True,
-            GREEN
-        )
-
-        screen.blit(
-            ai_title,
-            (panel_x, ai_panel.y + 12)
-        )
+        panel_heading = "AI URBAN PLANNER" if planner_scenario is not None else "POPULATION AI"
+        screen.blit(subtitle_font.render(panel_heading, True, GREEN),
+                    (panel_x, ai_panel.y + 10))
 
         with ai_lock:
             current_ai_result = ai_result
             current_ai_error = ai_error
             current_ai_busy = ai_busy
+            current_planner_result = planner_result
+            current_planner_error = planner_error
+            current_planner_busy = planner_busy
+            current_planner_scenario = planner_scenario
+            planner_mode = False
+            planner_busy = False
+            planner_result = None
+            planner_error = None
+            planner_scenario = None
 
-        # Create a large surface for the complete report
-        content_surface = pygame.Surface(
-            (panel_width, 3000)
-        )
+            planner_generation = 0
 
+        content_surface = pygame.Surface((panel_width, 3000))
         content_surface.fill(PANEL)
-
         content_y = 5
 
-        if current_ai_result is not None:
-
-            mood_text = small_font.render(
-                f"Mood: {current_ai_result['mood']}",
-                True,
-                GREEN
-            )
-
+        if current_planner_scenario is not None:
+            scenario = current_planner_scenario
+            content_y = draw_wrapped_text(content_surface, "AI URBAN PLANNER", subtitle_font, GREEN, 0, content_y, panel_width)
+            content_y += 8
+            content_y = draw_wrapped_text(content_surface, f"Proposed: {scenario['building']}", small_font, YELLOW, 0, content_y, panel_width)
+            content_y = draw_wrapped_text(content_surface, f"Cost: ${scenario['cost']}", small_font, WHITE, 0, content_y, panel_width)
+            content_y += 8
+            changes = scenario["changes"]
+            for label, value in [("Population", changes["population"]), ("Pollution", changes["pollution"]), ("Jobs", changes["jobs"]), ("Energy", changes["energy"]), ("Water demand", changes["water_demand"])]:
+                sign = "+" if value > 0 else ""
+                color = RED if (label == "Pollution" and value > 0) or (label == "Energy" and value < 0) else GREEN
+                content_y = draw_wrapped_text(content_surface, f"{label}: {sign}{value}", small_font, color, 0, content_y, panel_width)
+            content_y += 8
+            after = scenario["after"]
+            content_y = draw_wrapped_text(content_surface, f"Projected energy balance: {after['energy_surplus']}", small_font, GREEN if after["energy_surplus"] >= 0 else RED, 0, content_y, panel_width)
+            content_y = draw_wrapped_text(content_surface, f"Projected water balance: {after['water_surplus']}", small_font, GREEN if after["water_surplus"] >= 0 else RED, 0, content_y, panel_width)
+            for warning in scenario["warnings"]:
+                content_y = draw_wrapped_text(content_surface, "WARNING: " + warning, small_font, RED, 0, content_y, panel_width)
+            content_y += 8
+            if current_planner_busy:
+                content_y = draw_wrapped_text(content_surface, "AI is evaluating this decision...", small_font, YELLOW, 0, content_y, panel_width)
+            elif current_planner_result is not None:
+                content_y = draw_wrapped_text(content_surface, "AI ANALYSIS", small_font, GREEN, 0, content_y, panel_width)
+                content_y = draw_wrapped_text(content_surface, current_planner_result.get("explanation", "No explanation returned."), small_font, WHITE, 0, content_y, panel_width)
+                content_y += 5
+                content_y = draw_wrapped_text(content_surface, "RECOMMENDATION", small_font, GREEN, 0, content_y, panel_width)
+                content_y = draw_wrapped_text(content_surface, current_planner_result.get("suggestion", "Review the projected trade-offs before building."), small_font, WHITE, 0, content_y, panel_width)
+            elif current_planner_error:
+                content_y = draw_wrapped_text(content_surface, "AI unavailable. The local impact forecast above is still valid. Press R to refresh population AI.", small_font, RED, 0, content_y, panel_width)
+        elif current_ai_result is not None:
             content_surface.blit(
-                mood_text,
+                small_font.render(f"Mood: {current_ai_result['mood']}", True, GREEN),
                 (0, content_y)
             )
-
             content_y += 28
 
-            score_text = small_font.render(
-                f"Satisfaction: {current_ai_result['satisfaction']}%",
-                True,
-                WHITE
-            )
-
             content_surface.blit(
-                score_text,
+                small_font.render(
+                    f"Satisfaction: {current_ai_result['satisfaction']}%",
+                    True, WHITE
+                ),
                 (0, content_y)
             )
-
             content_y += 35
 
-            feedback_title = small_font.render(
-                "Population feedback:",
-                True,
-                GREEN
+            content_y = draw_wrapped_text(
+                content_surface, "Population feedback:",
+                small_font, GREEN, 0, content_y, panel_width
             )
-
-            content_surface.blit(
-                feedback_title,
-                (0, content_y)
-            )
-
-            content_y += 27
+            content_y += 5
 
             content_y = draw_wrapped_text(
-                content_surface,
-                current_ai_result["explanation"],
-                small_font,
-                WHITE,
-                0,
-                content_y,
-                panel_width
+                content_surface, current_ai_result["explanation"],
+                small_font, WHITE, 0, content_y, panel_width
             )
-
             content_y += 20
 
-            suggestion_title = small_font.render(
-                "AI Suggestion:",
-                True,
-                GREEN
+            content_y = draw_wrapped_text(
+                content_surface, "AI Suggestion:",
+                small_font, GREEN, 0, content_y, panel_width
             )
-
-            content_surface.blit(
-                suggestion_title,
-                (0, content_y)
-            )
-
-            content_y += 27
+            content_y += 5
 
             content_y = draw_wrapped_text(
-                content_surface,
-                current_ai_result["suggestion"],
-                small_font,
-                WHITE,
-                0,
-                content_y,
-                panel_width
+                content_surface, current_ai_result["suggestion"],
+                small_font, WHITE, 0, content_y, panel_width
             )
-
         elif current_ai_busy:
-
             content_y = draw_wrapped_text(
-                content_surface,
-                "Analyzing population...",
-                small_font,
-                WHITE,
-                0,
-                content_y,
-                panel_width
+                content_surface, "Analyzing population...",
+                small_font, WHITE, 0, content_y, panel_width
             )
-
         elif current_ai_error:
-
             content_y = draw_wrapped_text(
-                content_surface,
-                "AI connection failed. Press R to retry.",
-                small_font,
-                RED,
-                0,
-                content_y,
-                panel_width
+                content_surface, "AI connection failed. Press R to retry.",
+                small_font, RED, 0, content_y, panel_width
             )
-
         else:
-
             content_y = draw_wrapped_text(
-                content_surface,
-                "Waiting for analysis...",
-                small_font,
-                MUTED,
-                0,
-                content_y,
-                panel_width
+                content_surface, "Waiting for analysis...",
+                small_font, MUTED, 0, content_y, panel_width
             )
 
-        # Calculate the scrolling area
-        viewport_top = ai_panel.y + 48
-        viewport_bottom = ai_panel.bottom - 40
-        viewport_height = viewport_bottom - viewport_top
-
+        viewport_top = ai_panel.y + 45
+        viewport_bottom = ai_panel.bottom - 35
+        viewport_height = max(1, viewport_bottom - viewport_top)
         content_height = content_y + 10
+        max_scroll = max(0, content_height - viewport_height)
+        ai_scroll = max(0, min(ai_scroll, max_scroll))
 
-        max_scroll = max(
-            0,
-            content_height - viewport_height
-        )
-
-        ai_scroll = max(
-            0,
-            min(ai_scroll, max_scroll)
-        )
-
-        # Show only the visible part of the report
-        report_view = pygame.Rect(
-            panel_x,
-            viewport_top,
-            panel_width,
-            viewport_height
-        )
-
+        report_view = pygame.Rect(panel_x, viewport_top, panel_width, viewport_height)
         screen.set_clip(report_view)
-
-        screen.blit(
-            content_surface,
-            (panel_x, viewport_top - ai_scroll)
-        )
-
+        screen.blit(content_surface, (panel_x, viewport_top - ai_scroll))
         screen.set_clip(None)
 
-        # Scrollbar
         if max_scroll > 0:
-
             scrollbar_x = ai_panel.right - 9
-
-            pygame.draw.rect(
-                screen,
-                MUTED,
-                (
-                    scrollbar_x,
-                    viewport_top,
-                    4,
-                    viewport_height
-                ),
-                border_radius=3
-            )
-
-            thumb_height = max(
-                25,
-                int(
-                    viewport_height
-                    * viewport_height
-                    / content_height
-                )
-            )
-
+            pygame.draw.rect(screen, MUTED,
+                             (scrollbar_x, viewport_top, 4, viewport_height),
+                             border_radius=3)
+            thumb_height = max(25, int(viewport_height * viewport_height / content_height))
             thumb_y = viewport_top + int(
-                (viewport_height - thumb_height)
-                * ai_scroll
-                / max_scroll
+                (viewport_height - thumb_height) * ai_scroll / max_scroll
             )
+            pygame.draw.rect(screen, GREEN,
+                             (scrollbar_x, thumb_y, 4, thumb_height),
+                             border_radius=3)
 
-            pygame.draw.rect(
-                screen,
-                GREEN,
-                (
-                    scrollbar_x,
-                    thumb_y,
-                    4,
-                    thumb_height
-                ),
-                border_radius=3
-            )
-
-        # AI Panel Instructions
-        refresh_text = small_font.render(
-            "Scroll / Page Up / Down",
-            True,
-            MUTED
-        )
-
-        screen.blit(
-            refresh_text,
-            (
-                panel_x,
-                ai_panel.bottom - 27
-            )
-        )
+        screen.blit(small_font.render("Scroll / Page Up / Down", True, MUTED),
+                    (panel_x, ai_panel.bottom - 25))
 
         # City Grid
         for row in range(GRID_ROWS):
-
             for col in range(GRID_COLS):
-
                 tile_x = grid_x + col * tile_size
                 tile_y = grid_y + row * tile_size
+                tile = pygame.Rect(tile_x, tile_y, tile_size - 3, tile_size - 3)
 
-                tile = pygame.Rect(
-                    tile_x,
-                    tile_y,
-                    tile_size - 3,
-                    tile_size - 3
-                )
+                tile_color = BLUE if water_grid[row][col] else (65, 105, 85)
+                pygame.draw.rect(screen, tile_color, tile, border_radius=4)
 
-                pygame.draw.rect(
-                    screen,
-                    (65, 105, 85),
-                    tile,
-                    border_radius=4
-                )
+                if water_grid[row][col]:
+                    pygame.draw.rect(screen, DARK_BLUE, tile.inflate(-7, -7), border_radius=4)
 
-                building_name = city_grid[row][col]
-
-                if building_name is not None:
-
-                    building_color = buildings[building_name]["color"]
-
-                    pygame.draw.rect(
-                        screen,
-                        building_color,
-                        tile.inflate(-10, -10),
-                        border_radius=5
+                if dam_grid[row][col]:
+                    pygame.draw.rect(screen, DAM_COLOR, tile.inflate(-7, -7), border_radius=3)
+                    pygame.draw.line(
+                        screen, WHITE,
+                        (tile.left + 7, tile.centery),
+                        (tile.right - 7, tile.centery), 3
                     )
 
-        # Building Controls
-        controls_y = HEIGHT - 85
+                building_name = city_grid[row][col]
+                if building_name is not None:
+                    building_rect = tile.inflate(-10, -10)
+                    pygame.draw.rect(
+                        screen, buildings[building_name]["color"],
+                        building_rect, border_radius=5
+                    )
 
+                    if building_name == "Bus Stop":
+                        label = building_font.render("BUS", True, BACKGROUND)
+                        screen.blit(label, (
+                            building_rect.centerx - label.get_width() // 2,
+                            building_rect.centery - label.get_height() // 2
+                        ))
+
+                    # Passenger waiting count on each stop.
+                    if building_name == "Bus Stop":
+                        count = bus_stop_passengers.get((row, col), 0)
+                        if count > 0:
+                            count_text = building_font.render(str(count), True, WHITE)
+                            screen.blit(count_text, (tile.right - count_text.get_width() - 2,
+                                                     tile.top + 1))
+
+        # Draw Buses
+        for bus in buses:
+            row, col = bus["position"]
+            bus_x = int(grid_x + col * tile_size + tile_size // 2)
+            bus_y = int(grid_y + row * tile_size + tile_size // 2)
+            bus_size = max(12, tile_size // 2)
+            bus_rect = pygame.Rect(
+                bus_x - bus_size // 2,
+                bus_y - bus_size // 2,
+                bus_size, bus_size
+            )
+            pygame.draw.rect(screen, YELLOW, bus_rect, border_radius=5)
+            bus_label = building_font.render("B", True, BACKGROUND)
+            screen.blit(bus_label, (
+                bus_rect.centerx - bus_label.get_width() // 2,
+                bus_rect.centery - bus_label.get_height() // 2
+            ))
+
+        # Bottom Controls
+        controls_y = HEIGHT - 92
         controls_1 = small_font.render(
-            "1: House ($150) | 2: Park ($100) | 3: Factory ($300)",
-            True,
-            WHITE
+            "1 House | 2 Park | 3 Factory | 4 Solar | 5 Road | 6 Supermarket",
+            True, WHITE
         )
-
         controls_2 = small_font.render(
-            "4: Solar Farm ($250) | 5: Road ($25) | 6: Supermarket ($250)",
-            True,
-            WHITE
+            "7 Water | 8 Dam | 9 Hydro | T Treatment | B Bus Stop | 0 Delete",
+            True, BLUE
         )
-
         controls_3 = small_font.render(
-            "0: Delete (50% refund) | R: Refresh AI",
-            True,
-            GREEN
+            "V Deploy Bus ($200) | P AI Planner: select building + click tile | R Refresh AI",
+            True, GREEN
         )
 
         screen.blit(controls_1, (30, controls_y))
-        screen.blit(controls_2, (30, controls_y + 25))
-        screen.blit(controls_3, (30, controls_y + 50))
+        screen.blit(controls_2, (30, controls_y + 23))
+        screen.blit(controls_3, (30, controls_y + 46))
 
     pygame.display.flip()
     clock.tick(FPS)
