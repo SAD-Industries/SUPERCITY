@@ -45,6 +45,9 @@ Joyful, Content, Neutral, Concerned, or Frustrated.
 Return a satisfaction score from 0 to 100.
 This is your overall assessment, not a calculated formula.
 
+Even if nothing happens, you can still change your score.
+For example, if many people are unemployed, instead of keeping a descrete number, you can gradually move it down.
+
 Write a short explanation of the population's feelings.
 Also provide one practical suggestion for improving
 the city.
