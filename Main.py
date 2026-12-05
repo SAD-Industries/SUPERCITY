@@ -933,19 +933,32 @@ def run_planner_ai(scenario, stats_snapshot, generation):
 
 def request_planner_ai(building_name, row, col):
     global planner_busy, planner_error, planner_result, planner_scenario
+
     scenario = build_planning_scenario(building_name, row, col)
+
     if scenario is None:
         return False
+
+    # Capture city statistics before starting the background thread.
+    stats_snapshot = get_city_statistics()
+
     with ai_lock:
         if planner_busy:
             return False
+
         planner_busy = True
         planner_error = None
         planner_result = None
         planner_scenario = scenario
-    threading.Thread(target=run_planner_ai, args=(scenario,), daemon=True).start()
-    return True
+        generation = planner_generation
 
+    threading.Thread(
+        target=run_planner_ai,
+        args=(scenario, stats_snapshot, generation),
+        daemon=True
+    ).start()
+
+    return True
 
 # Reset City
 def start_new_city():
