@@ -4,6 +4,7 @@ import pygame
 import sys
 import threading
 import time
+
 from population_ai import analyze_city
 
 pygame.init()
@@ -26,6 +27,7 @@ WHITE = (245, 248, 250)
 GREEN = (70, 200, 125)
 MUTED = (155, 170, 185)
 RED = (230, 80, 80)
+YELLOW = (230, 190, 70)
 
 # Fonts
 title_font = pygame.font.Font(None, 76)
@@ -35,6 +37,20 @@ small_font = pygame.font.Font(None, 22)
 # Game State
 game_state = "menu"
 game_mode = None
+difficulty = "Medium"
+
+# Difficulty Settings
+DIFFICULTY_SETTINGS = {
+    "Easy": {
+        "business_efficiency": 0.75
+    },
+    "Medium": {
+        "business_efficiency": 0.50
+    },
+    "Hard": {
+        "business_efficiency": 0.00
+    }
+}
 
 # City Settings
 MAP_SIZES = {
@@ -226,6 +242,52 @@ def get_energy_statistics():
     }
 
 
+# Power Status
+def is_power_blackout():
+
+    energy_stats = get_energy_statistics()
+
+    return energy_stats["surplus"] < 0
+
+
+# Business Efficiency
+def get_business_efficiency():
+
+    if not is_power_blackout():
+        return 1.0
+
+    return DIFFICULTY_SETTINGS[difficulty]["business_efficiency"]
+
+
+# Operational Employment
+def get_available_jobs():
+
+    available_jobs = 0
+
+    blackout = is_power_blackout()
+    business_efficiency = get_business_efficiency()
+
+    for row in city_grid:
+
+        for name in row:
+
+            if name is None:
+                continue
+
+            building = buildings[name]
+            jobs = building["jobs"]
+
+            if blackout and name in ["Factory", "Supermarket"]:
+
+                jobs = int(
+                    jobs * business_efficiency
+                )
+
+            available_jobs += jobs
+
+    return available_jobs
+
+
 # City Statistics
 def get_city_statistics():
 
@@ -233,16 +295,14 @@ def get_city_statistics():
         name: 0 for name in buildings
     }
 
-    available_jobs = 0
-
     for row in city_grid:
 
         for name in row:
 
             if name is not None:
-
                 building_counts[name] += 1
-                available_jobs += buildings[name]["jobs"]
+
+    available_jobs = get_available_jobs()
 
     employed = min(population, available_jobs)
     unemployed = max(0, population - employed)
@@ -254,19 +314,40 @@ def get_city_statistics():
 
     energy_stats = get_energy_statistics()
 
+    blackout = energy_stats["surplus"] < 0
+
+    power_status = (
+        "Blackout"
+        if blackout
+        else "Stable"
+    )
+
     return {
         "map_size": map_size,
         "game_mode": game_mode,
+        "difficulty": difficulty,
         "budget": "Unlimited" if game_mode == "free" else money,
         "population": population,
         "pollution": pollution,
+
         "employment": {
             "available_jobs": available_jobs,
             "employed": employed,
             "unemployed": unemployed,
             "employment_rate": round(employment_rate, 1)
         },
+
         "energy": energy_stats,
+
+        "power_status": power_status,
+        "power_shortage": blackout,
+        "households_powered": not blackout,
+
+        "business_efficiency": round(
+            get_business_efficiency() * 100,
+            1
+        ),
+
         "buildings": building_counts,
         "last_tax_collected": tax_collected
     }
@@ -372,6 +453,40 @@ def request_population_ai(city_stats):
     return True
 
 
+# Reset City
+def start_new_city():
+
+    global city_grid
+    global money, population, pollution
+    global tax_collected, last_tax_time
+    global selected_building
+    global ai_scroll, ai_last_request
+    global ai_result, ai_error
+
+    GRID_COLS, GRID_ROWS, TILE_SIZE = MAP_SIZES[map_size]
+
+    city_grid = [
+        [None for col in range(GRID_COLS)]
+        for row in range(GRID_ROWS)
+    ]
+
+    money = 1200
+    population = 0
+    pollution = 0
+    tax_collected = 0
+
+    last_tax_time = pygame.time.get_ticks()
+
+    selected_building = "House"
+    ai_scroll = 0
+
+    with ai_lock:
+        ai_result = None
+        ai_error = None
+
+    ai_last_request = 0
+
+
 # Main Loop
 running = True
 
@@ -392,7 +507,6 @@ while running:
             if ai_panel.collidepoint(pygame.mouse.get_pos()):
 
                 ai_scroll -= event.y * AI_SCROLL_SPEED
-
                 ai_scroll = max(0, ai_scroll)
 
         # Keyboard Controls
@@ -422,6 +536,7 @@ while running:
 
                     ai_last_request = time.monotonic()
                     ai_scroll = 0
+
                     print("Population AI refresh requested!")
 
                 else:
@@ -470,12 +585,43 @@ while running:
                 if normal_button.collidepoint(event.pos):
 
                     game_mode = "normal"
-                    game_state = "size"
+                    game_state = "difficulty"
 
                 elif free_button.collidepoint(event.pos):
 
                     game_mode = "free"
-                    game_state = "size"
+                    game_state = "difficulty"
+
+            elif game_state == "difficulty":
+
+                difficulty_buttons = {
+                    "Easy": pygame.Rect(
+                        WIDTH // 2 - 330,
+                        HEIGHT // 2 + 65,
+                        200,
+                        90
+                    ),
+                    "Medium": pygame.Rect(
+                        WIDTH // 2 - 100,
+                        HEIGHT // 2 + 65,
+                        200,
+                        90
+                    ),
+                    "Hard": pygame.Rect(
+                        WIDTH // 2 + 130,
+                        HEIGHT // 2 + 65,
+                        200,
+                        90
+                    )
+                }
+
+                for level, button in difficulty_buttons.items():
+
+                    if button.collidepoint(event.pos):
+
+                        difficulty = level
+                        game_state = "size"
+                        break
 
             elif game_state == "size":
 
@@ -508,26 +654,7 @@ while running:
 
                         GRID_COLS, GRID_ROWS, TILE_SIZE = MAP_SIZES[size]
 
-                        city_grid = [
-                            [None for col in range(GRID_COLS)]
-                            for row in range(GRID_ROWS)
-                        ]
-
-                        money = 1200
-                        population = 0
-                        pollution = 0
-                        tax_collected = 0
-
-                        last_tax_time = pygame.time.get_ticks()
-
-                        selected_building = "House"
-                        ai_scroll = 0
-
-                        with ai_lock:
-                            ai_result = None
-                            ai_error = None
-
-                        ai_last_request = 0
+                        start_new_city()
 
                         game_state = "game"
 
@@ -587,12 +714,7 @@ while running:
                             pollution += building["pollution"]
 
     # Employment Calculation
-    available_jobs = sum(
-        buildings[name]["jobs"]
-        for row in city_grid
-        for name in row
-        if name is not None
-    )
+    available_jobs = get_available_jobs()
 
     employed = min(population, available_jobs)
 
@@ -612,9 +734,16 @@ while running:
             row.count("Supermarket") for row in city_grid
         )
 
+        # Blackouts reduce supermarket operating capacity
+        business_efficiency = get_business_efficiency()
+
         customers = min(
             population,
-            supermarket_count * CUSTOMERS_PER_SUPERMARKET
+            int(
+                supermarket_count
+                * CUSTOMERS_PER_SUPERMARKET
+                * business_efficiency
+            )
         )
 
         tax_collected = customers * TAX_PER_CUSTOMER
@@ -728,6 +857,103 @@ while running:
             free_button.centery - free_text.get_height() // 2
         ))
 
+    # Difficulty Menu
+    elif game_state == "difficulty":
+
+        title = title_font.render(
+            "CHOOSE DIFFICULTY",
+            True,
+            WHITE
+        )
+
+        screen.blit(title, (
+            WIDTH // 2 - title.get_width() // 2,
+            HEIGHT // 2 - 150
+        ))
+
+        subtitle = subtitle_font.render(
+            "How challenging should your city be?",
+            True,
+            GREEN
+        )
+
+        screen.blit(subtitle, (
+            WIDTH // 2 - subtitle.get_width() // 2,
+            HEIGHT // 2 - 65
+        ))
+
+        difficulty_buttons = {
+            "Easy": pygame.Rect(
+                WIDTH // 2 - 330,
+                HEIGHT // 2 + 65,
+                200,
+                90
+            ),
+            "Medium": pygame.Rect(
+                WIDTH // 2 - 100,
+                HEIGHT // 2 + 65,
+                200,
+                90
+            ),
+            "Hard": pygame.Rect(
+                WIDTH // 2 + 130,
+                HEIGHT // 2 + 65,
+                200,
+                90
+            )
+        }
+
+        descriptions = {
+            "Easy": "25% job loss",
+            "Medium": "50% job loss",
+            "Hard": "Businesses shut down"
+        }
+
+        colors = {
+            "Easy": GREEN,
+            "Medium": YELLOW,
+            "Hard": RED
+        }
+
+        for level, button in difficulty_buttons.items():
+
+            pygame.draw.rect(
+                screen,
+                PANEL,
+                button,
+                border_radius=12
+            )
+
+            pygame.draw.rect(
+                screen,
+                colors[level],
+                button,
+                width=3,
+                border_radius=12
+            )
+
+            level_text = subtitle_font.render(
+                level.upper(),
+                True,
+                colors[level]
+            )
+
+            description_text = small_font.render(
+                descriptions[level],
+                True,
+                WHITE
+            )
+
+            screen.blit(level_text, (
+                button.centerx - level_text.get_width() // 2,
+                button.y + 17
+            ))
+
+            screen.blit(description_text, (
+                button.centerx - description_text.get_width() // 2,
+                button.y + 55
+            ))
+
     # Map Size Menu
     elif game_state == "size":
 
@@ -743,7 +969,7 @@ while running:
         ))
 
         subtitle = subtitle_font.render(
-            "How big will your city be?",
+            f"Difficulty: {difficulty}  |  How big will your city be?",
             True,
             GREEN
         )
@@ -801,6 +1027,8 @@ while running:
 
         energy_stats = get_energy_statistics()
 
+        blackout = energy_stats["surplus"] < 0
+
         # City Title
         city_title = title_font.render(
             "YOUR CITY",
@@ -809,6 +1037,14 @@ while running:
         )
 
         screen.blit(city_title, (30, 20))
+
+        difficulty_text = small_font.render(
+            f"Difficulty: {difficulty.upper()}",
+            True,
+            YELLOW
+        )
+
+        screen.blit(difficulty_text, (30, 65))
 
         # Main Statistics
         if game_mode == "normal":
@@ -916,6 +1152,25 @@ while running:
         )
 
         screen.blit(balance_text, (510, 175))
+
+        # Power Status
+        if blackout:
+
+            power_label = "POWER: BLACKOUT"
+            power_color = RED
+
+        else:
+
+            power_label = "POWER: STABLE"
+            power_color = GREEN
+
+        power_text = small_font.render(
+            power_label,
+            True,
+            power_color
+        )
+
+        screen.blit(power_text, (30, 195))
 
         renewable_text = small_font.render(
             f"Renewable: {energy_stats['renewable_percentage']:.1f}%",
