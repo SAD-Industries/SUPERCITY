@@ -63,41 +63,48 @@ money = 1200
 population = 0
 pollution = 0
 
+
 buildings = {
     "House": {
         "cost": 150,
         "population": 20,
         "pollution": 0,
+        "jobs": 0,
         "color": (210, 180, 140)
     },
     "Park": {
         "cost": 100,
         "population": 0,
         "pollution": -5,
+        "jobs": 0,
         "color": (50, 190, 90)
     },
     "Factory": {
         "cost": 300,
         "population": 0,
         "pollution": 25,
+        "jobs": 30,
         "color": (120, 125, 135)
     },
     "Solar Farm": {
         "cost": 250,
         "population": 0,
         "pollution": -10,
+        "jobs": 8,
         "color": (70, 160, 220)
     },
     "Road": {
         "cost": 25,
         "population": 0,
         "pollution": 0,
+        "jobs": 0,
         "color": (65, 70, 80)
     },
     "Supermarket": {
         "cost": 250,
         "population": 0,
         "pollution": 3,
+        "jobs": 10,
         "color": (230, 190, 70)
     }
 }
@@ -234,6 +241,24 @@ while running:
                             population += building["population"]
                             pollution += building["pollution"]
 
+
+    # Employment Calculation
+    available_jobs = sum(
+        buildings[name]["jobs"]
+        for row in city_grid
+        for name in row
+        if name is not None
+    )
+
+    employed = min(population, available_jobs)
+
+    unemployed = max(0, population - employed)
+
+    if population > 0:
+        employment_rate = (employed / population) * 100
+    else:
+        employment_rate = 0
+
     # Tax Collection
     current_time = pygame.time.get_ticks()
 
@@ -363,6 +388,27 @@ while running:
             f"Pollution: {pollution}", True, WHITE
         )
         screen.blit(pollution_text, (700, 105))
+
+
+        jobs_text = small_font.render(
+            f"Available Jobs: {available_jobs}", True, GREEN
+        )
+        screen.blit(jobs_text, (40, 140))
+
+        employed_text = small_font.render(
+            f"Employed: {employed}", True, WHITE
+        )
+        screen.blit(employed_text, (300, 140))
+
+        unemployed_text = small_font.render(
+            f"Unemployed: {unemployed}", True, WHITE
+        )
+        screen.blit(unemployed_text, (500, 140))
+
+        rate_text = small_font.render(
+            f"Employment Rate: {employment_rate:.1f}%", True, GREEN
+        )
+        screen.blit(rate_text, (730, 140))
 
         menu_text = small_font.render(
             "1 House | 2 Park | 3 Factory | 4 Solar | 5 Road",
