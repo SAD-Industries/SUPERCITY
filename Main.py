@@ -2,6 +2,9 @@
 # Imports
 import pygame
 import sys
+import threading
+import time
+from population_ai import analyze_city
 
 pygame.init()
 
@@ -62,7 +65,6 @@ GRID_Y = 170
 money = 1200
 population = 0
 pollution = 0
-
 
 buildings = {
     "House": {
@@ -126,6 +128,129 @@ tax_collected = 0
 
 print("Welcome to SUPERCITY!")
 print("Enjoy!")
+
+# AI Population Engine
+AI_UPDATE_INTERVAL = 60
+
+ai_result = None
+ai_error = None
+ai_busy = False
+ai_last_request = 0
+
+ai_lock = threading.Lock()
+
+
+def get_city_statistics():
+
+    building_counts = {
+        name: 0 for name in buildings
+    }
+
+    available_jobs = 0
+
+    for row in city_grid:
+        for name in row:
+            if name is not None:
+                building_counts[name] += 1
+                available_jobs += buildings[name]["jobs"]
+
+    employed = min(population, available_jobs)
+    unemployed = max(0, population - employed)
+
+    if population > 0:
+        employment_rate = employed / population * 100
+    else:
+        employment_rate = 0
+
+    return {
+        "map_size": map_size,
+        "game_mode": game_mode,
+        "budget": "Unlimited" if game_mode == "free" else money,
+        "population": population,
+        "pollution": pollution,
+        "employment": {
+            "available_jobs": available_jobs,
+            "employed": employed,
+            "unemployed": unemployed,
+            "employment_rate": round(employment_rate, 1)
+        },
+        "buildings": building_counts,
+        "last_tax_collected": tax_collected
+    }
+
+
+def draw_wrapped_text(surface, message, font, color,
+                      x, y, max_width, max_lines=4):
+
+    words = str(message).split()
+    lines = []
+    current_line = ""
+
+    for word in words:
+
+        test_line = current_line + " " + word if current_line else word
+
+        if font.size(test_line)[0] <= max_width:
+            current_line = test_line
+        else:
+            if current_line:
+                lines.append(current_line)
+            current_line = word
+
+    if current_line:
+        lines.append(current_line)
+
+    for line in lines[:max_lines]:
+        rendered = font.render(line, True, color)
+        surface.blit(rendered, (x, y))
+        y += 23
+
+    return y
+
+
+def run_population_ai(city_stats):
+
+    global ai_result, ai_error, ai_busy
+
+    try:
+        result = analyze_city(city_stats)
+
+        with ai_lock:
+            ai_result = result
+            ai_error = None
+
+    except Exception as error:
+
+        with ai_lock:
+            ai_error = str(error)
+
+    finally:
+
+        with ai_lock:
+            ai_busy = False
+
+
+def request_population_ai(city_stats):
+
+    global ai_busy
+
+    with ai_lock:
+
+        if ai_busy:
+            return False
+
+        ai_busy = True
+
+    thread = threading.Thread(
+        target=run_population_ai,
+        args=(city_stats,),
+        daemon=True
+    )
+
+    thread.start()
+
+    return True
+
 
 # Main Loop
 running = True
@@ -199,7 +324,15 @@ while running:
 
                         selected_building = "House"
 
+                        with ai_lock:
+                            ai_result = None
+                            ai_error = None
+
+                        ai_last_request = 0
+
                         game_state = "game"
+
+                        break
 
             elif game_state == "game":
 
@@ -241,7 +374,6 @@ while running:
                             population += building["population"]
                             pollution += building["pollution"]
 
-
     # Employment Calculation
     available_jobs = sum(
         buildings[name]["jobs"]
@@ -279,6 +411,19 @@ while running:
             money += tax_collected
 
         last_tax_time = current_time
+
+    # AI Population Updates
+    if game_state == "game":
+
+        current_ai_time = time.monotonic()
+
+        if current_ai_time - ai_last_request >= AI_UPDATE_INTERVAL:
+
+            city_stats = get_city_statistics()
+
+            request_population_ai(city_stats)
+
+            ai_last_request = current_ai_time
 
     screen.fill(BACKGROUND)
 
@@ -389,7 +534,6 @@ while running:
         )
         screen.blit(pollution_text, (700, 105))
 
-
         jobs_text = small_font.render(
             f"Available Jobs: {available_jobs}", True, GREEN
         )
@@ -411,13 +555,13 @@ while running:
         screen.blit(rate_text, (730, 140))
 
         menu_text = small_font.render(
-            "1 House | 2 Park | 3 Factory | 4 Solar | 5 Road",
+            "1 House ($150) | 2 Park ($100) | 3 Factory ($300) | 4 Solar Farm ($250) | 5 Road ($25)",
             True, WHITE
         )
         screen.blit(menu_text, (210, 610))
 
         menu_text2 = small_font.render(
-            "6 Supermarket | 0 Delete",
+            "6 Supermarket ($250) | 0 Delete",
             True, WHITE
         )
         screen.blit(menu_text2, (210, 630))
@@ -426,6 +570,91 @@ while running:
             f"Selected: {selected_building}", True, GREEN
         )
         screen.blit(selected_text, (210, 655))
+
+        # AI Population Report
+        ai_title = subtitle_font.render(
+            "POPULATION AI", True, GREEN
+        )
+        screen.blit(ai_title, (800, 430))
+
+        with ai_lock:
+            current_ai_result = ai_result
+            current_ai_error = ai_error
+            current_ai_busy = ai_busy
+
+        if current_ai_result is not None:
+
+            mood = current_ai_result["mood"]
+            satisfaction = current_ai_result["satisfaction"]
+
+            mood_text = small_font.render(
+                f"Mood: {mood}", True, GREEN
+            )
+            screen.blit(mood_text, (800, 465))
+
+            score_text = small_font.render(
+                f"Satisfaction: {satisfaction}%", True, WHITE
+            )
+            screen.blit(score_text, (800, 490))
+
+            feedback_title = small_font.render(
+                "Population feedback:", True, GREEN
+            )
+            screen.blit(feedback_title, (800, 520))
+
+            next_y = draw_wrapped_text(
+                screen,
+                current_ai_result["explanation"],
+                small_font,
+                WHITE,
+                800,
+                545,
+                190,
+                3
+            )
+
+            suggestion_title = small_font.render(
+                "AI Suggestion:", True, GREEN
+            )
+            screen.blit(suggestion_title, (800, next_y + 5))
+
+            draw_wrapped_text(
+                screen,
+                current_ai_result["suggestion"],
+                small_font,
+                WHITE,
+                800,
+                next_y + 30,
+                190,
+                3
+            )
+
+        elif current_ai_busy:
+
+            screen.blit(
+                small_font.render(
+                    "Analyzing population...", True, WHITE
+                ),
+                (800, 465)
+            )
+
+        elif current_ai_error:
+
+            screen.blit(
+                small_font.render(
+                    "AI connection failed.", True, (230, 80, 80)
+                ),
+                (800, 465)
+            )
+
+        else:
+
+            screen.blit(
+                small_font.render(
+                    "Waiting for analysis...", True, MUTED
+                ),
+                (800, 465)
+            )
 
         for row in range(GRID_ROWS):
 
