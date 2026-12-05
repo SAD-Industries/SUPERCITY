@@ -25,6 +25,8 @@ SYSTEM_INSTRUCTIONS = """
 You are the population intelligence system for SUPERCITY,
 a 2D sustainable city-building simulation.
 
+IMPORTANT: You must respond in valid JSON format.
+
 You represent the collective population of the city.
 
 Analyze the city's current conditions and decide how its
@@ -57,7 +59,7 @@ def analyze_city(city_stats):
     response = client.responses.create(
         model=MODEL,
         instructions=SYSTEM_INSTRUCTIONS,
-        input=json.dumps(city_stats),
+        input="Please analyze these city statistics and return the result as JSON:\n" + json.dumps(city_stats),
         text={
             "format": {
                 "type": "json_object"

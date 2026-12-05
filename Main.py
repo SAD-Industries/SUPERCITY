@@ -180,7 +180,7 @@ def get_city_statistics():
 
 
 def draw_wrapped_text(surface, message, font, color,
-                      x, y, max_width, max_lines=4):
+                      x, y, max_width, max_height):
 
     words = str(message).split()
     lines = []
@@ -200,10 +200,14 @@ def draw_wrapped_text(surface, message, font, color,
     if current_line:
         lines.append(current_line)
 
+    line_height = font.get_linesize() + 2
+    max_lines = max(1, max_height // line_height)
+
     for line in lines[:max_lines]:
+
         rendered = font.render(line, True, color)
         surface.blit(rendered, (x, y))
-        y += 23
+        y += line_height
 
     return y
 
@@ -213,6 +217,7 @@ def run_population_ai(city_stats):
     global ai_result, ai_error, ai_busy
 
     try:
+
         result = analyze_city(city_stats)
 
         with ai_lock:
@@ -220,6 +225,8 @@ def run_population_ai(city_stats):
             ai_error = None
 
     except Exception as error:
+
+        print("POPULATION AI ERROR:", repr(error), flush=True)
 
         with ai_lock:
             ai_error = str(error)
@@ -232,7 +239,7 @@ def run_population_ai(city_stats):
 
 def request_population_ai(city_stats):
 
-    global ai_busy
+    global ai_busy, ai_error
 
     with ai_lock:
 
@@ -240,6 +247,7 @@ def request_population_ai(city_stats):
             return False
 
         ai_busy = True
+        ai_error = None
 
     thread = threading.Thread(
         target=run_population_ai,
@@ -264,7 +272,17 @@ while running:
 
         if event.type == pygame.KEYDOWN and game_state == "game":
 
-            if event.key == pygame.K_1:
+            if event.key == pygame.K_r:
+
+                if request_population_ai(get_city_statistics()):
+
+                    ai_last_request = time.monotonic()
+                    print("Population AI refresh requested!")
+
+                else:
+                    print("Population AI is already analyzing.")
+
+            elif event.key == pygame.K_1:
                 selected_building = "House"
 
             elif event.key == pygame.K_2:
@@ -412,7 +430,7 @@ while running:
 
         last_tax_time = current_time
 
-    # AI Population Updates
+    # Automatic AI Population Updates
     if game_state == "game":
 
         current_ai_time = time.monotonic()
@@ -421,9 +439,8 @@ while running:
 
             city_stats = get_city_statistics()
 
-            request_population_ai(city_stats)
-
-            ai_last_request = current_ai_time
+            if request_population_ai(city_stats):
+                ai_last_request = current_ai_time
 
     screen.fill(BACKGROUND)
 
@@ -514,10 +531,13 @@ while running:
         screen.blit(city_title, (40, 25))
 
         if game_mode == "normal":
+
             money_text = subtitle_font.render(
                 f"Budget: ${money:,}", True, GREEN
             )
+
         else:
+
             money_text = subtitle_font.render(
                 "Budget: UNLIMITED", True, GREEN
             )
@@ -561,7 +581,7 @@ while running:
         screen.blit(menu_text, (210, 610))
 
         menu_text2 = small_font.render(
-            "6 Supermarket ($250) | 0 Delete",
+            "6 Supermarket ($250) | 0 Delete | R Refresh AI",
             True, WHITE
         )
         screen.blit(menu_text2, (210, 630))
@@ -572,10 +592,16 @@ while running:
         screen.blit(selected_text, (210, 655))
 
         # AI Population Report
+        ai_panel = pygame.Rect(790, 170, 200, 420)
+
+        pygame.draw.rect(
+            screen, PANEL, ai_panel, border_radius=10
+        )
+
         ai_title = subtitle_font.render(
             "POPULATION AI", True, GREEN
         )
-        screen.blit(ai_title, (800, 430))
+        screen.blit(ai_title, (800, 185))
 
         with ai_lock:
             current_ai_result = ai_result
@@ -584,23 +610,22 @@ while running:
 
         if current_ai_result is not None:
 
-            mood = current_ai_result["mood"]
-            satisfaction = current_ai_result["satisfaction"]
-
             mood_text = small_font.render(
-                f"Mood: {mood}", True, GREEN
+                f"Mood: {current_ai_result['mood']}",
+                True, GREEN
             )
-            screen.blit(mood_text, (800, 465))
+            screen.blit(mood_text, (800, 225))
 
             score_text = small_font.render(
-                f"Satisfaction: {satisfaction}%", True, WHITE
+                f"Satisfaction: {current_ai_result['satisfaction']}%",
+                True, WHITE
             )
-            screen.blit(score_text, (800, 490))
+            screen.blit(score_text, (800, 250))
 
             feedback_title = small_font.render(
                 "Population feedback:", True, GREEN
             )
-            screen.blit(feedback_title, (800, 520))
+            screen.blit(feedback_title, (800, 285))
 
             next_y = draw_wrapped_text(
                 screen,
@@ -608,15 +633,23 @@ while running:
                 small_font,
                 WHITE,
                 800,
-                545,
-                190,
-                3
+                310,
+                180,
+                105
             )
+
+            suggestion_title_y = next_y + 10
 
             suggestion_title = small_font.render(
                 "AI Suggestion:", True, GREEN
             )
-            screen.blit(suggestion_title, (800, next_y + 5))
+            screen.blit(
+                suggestion_title,
+                (800, suggestion_title_y)
+            )
+
+            suggestion_y = suggestion_title_y + 25
+            suggestion_height = max(1, 575 - suggestion_y)
 
             draw_wrapped_text(
                 screen,
@@ -624,38 +657,58 @@ while running:
                 small_font,
                 WHITE,
                 800,
-                next_y + 30,
-                190,
-                3
+                suggestion_y,
+                180,
+                suggestion_height
             )
 
         elif current_ai_busy:
 
-            screen.blit(
-                small_font.render(
-                    "Analyzing population...", True, WHITE
-                ),
-                (800, 465)
+            draw_wrapped_text(
+                screen,
+                "Analyzing population...",
+                small_font,
+                WHITE,
+                800,
+                225,
+                180,
+                100
             )
 
         elif current_ai_error:
 
-            screen.blit(
-                small_font.render(
-                    "AI connection failed.", True, (230, 80, 80)
-                ),
-                (800, 465)
+            draw_wrapped_text(
+                screen,
+                "AI connection failed. Press R to retry.",
+                small_font,
+                (230, 80, 80),
+                800,
+                225,
+                180,
+                100
             )
 
         else:
 
-            screen.blit(
-                small_font.render(
-                    "Waiting for analysis...", True, MUTED
-                ),
-                (800, 465)
+            draw_wrapped_text(
+                screen,
+                "Waiting for analysis...",
+                small_font,
+                MUTED,
+                800,
+                225,
+                180,
+                100
             )
 
+        screen.blit(
+            small_font.render(
+                "Press R to refresh", True, MUTED
+            ),
+            (800, 550)
+        )
+
+        # City Grid
         for row in range(GRID_ROWS):
 
             for col in range(GRID_COLS):
@@ -664,13 +717,17 @@ while running:
                 tile_y = GRID_Y + row * TILE_SIZE
 
                 tile = pygame.Rect(
-                    tile_x, tile_y,
-                    TILE_SIZE - 3, TILE_SIZE - 3
+                    tile_x,
+                    tile_y,
+                    TILE_SIZE - 3,
+                    TILE_SIZE - 3
                 )
 
                 pygame.draw.rect(
-                    screen, (65, 105, 85),
-                    tile, border_radius=4
+                    screen,
+                    (65, 105, 85),
+                    tile,
+                    border_radius=4
                 )
 
                 building_name = city_grid[row][col]
