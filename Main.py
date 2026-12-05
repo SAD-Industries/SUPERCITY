@@ -1295,115 +1295,6 @@ while running:
                     else:
                         place_building(row, col)
 
-    if event.key == pygame.K_h:
-        heatmap_enabled = not heatmap_enabled
-        tool_message = "Heatmap ON" if heatmap_enabled else "Heatmap OFF"
-        tool_message_time = time.monotonic()
-
-    elif event.key == pygame.K_j:
-        current_index = HEATMAP_MODES.index(heatmap_mode)
-        heatmap_mode = HEATMAP_MODES[
-            (current_index + 1) % len(HEATMAP_MODES)
-        ]
-        heatmap_enabled = True
-        tool_message = f"Heatmap: {heatmap_mode}"
-        tool_message_time = time.monotonic()
-
-    _, _, _, ai_panel = get_game_layout()
-    if ai_panel.collidepoint(pygame.mouse.get_pos()):
-        if event.key == pygame.K_PAGEUP:
-            ai_scroll = max(0, ai_scroll - 150)
-        elif event.key == pygame.K_PAGEDOWN:
-            ai_scroll += 150
-        elif event.key == pygame.K_UP:
-            ai_scroll = max(0, ai_scroll - 50)
-        elif event.key == pygame.K_DOWN:
-            ai_scroll += 50
-        if event.type == pygame.MOUSEWHEEL and game_state == "game":
-            _, _, _, ai_panel = get_game_layout()
-            if ai_panel.collidepoint(pygame.mouse.get_pos()):
-                ai_scroll = max(0, ai_scroll - event.y * AI_SCROLL_SPEED)
-
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if game_state == "menu":
-                normal_button = pygame.Rect(WIDTH // 2 - 150, HEIGHT // 2 + 55, 300, 60)
-                free_button = pygame.Rect(WIDTH // 2 - 150, HEIGHT // 2 + 130, 300, 60)
-
-                if normal_button.collidepoint(event.pos):
-                    game_mode = "normal"
-                    game_state = "difficulty"
-                elif free_button.collidepoint(event.pos):
-                    game_mode = "free"
-                    game_state = "difficulty"
-
-            elif game_state == "difficulty":
-                difficulty_buttons = {
-                    "Easy": pygame.Rect(WIDTH // 2 - 330, HEIGHT // 2 + 65, 200, 90),
-                    "Medium": pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 + 65, 200, 90),
-                    "Hard": pygame.Rect(WIDTH // 2 + 130, HEIGHT // 2 + 65, 200, 90)
-                }
-
-                for level, button in difficulty_buttons.items():
-                    if button.collidepoint(event.pos):
-                        difficulty = level
-                        game_state = "size"
-                        break
-
-            elif game_state == "size":
-                size_buttons = {
-                    "Small": pygame.Rect(WIDTH // 2 - 330, HEIGHT // 2 + 80, 200, 75),
-                    "Medium": pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 + 80, 200, 75),
-                    "Big": pygame.Rect(WIDTH // 2 + 130, HEIGHT // 2 + 80, 200, 75)
-                }
-
-                for size, button in size_buttons.items():
-                    if button.collidepoint(event.pos):
-                        map_size = size
-                        GRID_COLS, GRID_ROWS, TILE_SIZE = MAP_SIZES[size]
-                        start_new_city()
-                        game_state = "game"
-                        break
-
-            elif game_state == "game":
-                grid_x, grid_y, tile_size, ai_panel = get_game_layout()
-
-                if ai_panel.collidepoint(event.pos):
-                    continue
-
-                grid_rect = pygame.Rect(
-                    grid_x, grid_y,
-                    GRID_COLS * tile_size,
-                    GRID_ROWS * tile_size
-                )
-
-                if grid_rect.collidepoint(event.pos):
-                    col = (event.pos[0] - grid_x) // tile_size
-                    row = (event.pos[1] - grid_y) // tile_size
-
-                    if not (0 <= row < GRID_ROWS and 0 <= col < GRID_COLS):
-                        continue
-
-                    if planner_mode:
-                        if selected_building in buildings:
-                            if request_planner_ai(selected_building, row, col):
-                                tool_message = f"AI evaluating {selected_building}..."
-                                tool_message_time = time.monotonic()
-                            else:
-                                tool_message = "Cannot evaluate that tile or planner is busy."
-                                tool_message_time = time.monotonic()
-                        else:
-                            tool_message = "Select a building first, then press P."
-                            tool_message_time = time.monotonic()
-                        planner_mode = False
-                    elif selected_building == "Delete":
-                        delete_tile(row, col)
-                    elif selected_building == "Water Block":
-                        place_water(row, col)
-                    elif selected_building == "Dam Wall":
-                        place_dam(row, col)
-                    else:
-                        place_building(row, col)
-
     # Update Simulation
     if game_state == "game":
         update_weather(delta_time)
@@ -1622,14 +1513,66 @@ while running:
             content_y = draw_wrapped_text(content_surface, f"Cost: ${scenario['cost']}", small_font, WHITE, 0, content_y, panel_width)
             content_y += 8
             changes = scenario["changes"]
-            for label, value in [("Population", changes["population"]), ("Pollution", changes["pollution"]), ("Jobs", changes["jobs"]), ("Energy", changes["energy"]), ("Water demand", changes["water_demand"])]:
-                sign = "+" if value > 0 else ""
-                color = RED if (label == "Pollution" and value > 0) or (label == "Energy" and value < 0) else GREEN
-                content_y = draw_wrapped_text(content_surface, f"{label}: {sign}{value}", small_font, color, 0, content_y, panel_width)
-            content_y += 8
+            
+            changes = scenario["changes"]
             after = scenario["after"]
-            content_y = draw_wrapped_text(content_surface, f"Projected energy balance: {after['energy_surplus']}", small_font, GREEN if after["energy_surplus"] >= 0 else RED, 0, content_y, panel_width)
-            content_y = draw_wrapped_text(content_surface, f"Projected water balance: {after['water_surplus']}", small_font, GREEN if after["water_surplus"] >= 0 else RED, 0, content_y, panel_width)
+
+            content_y = draw_wrapped_text(
+                content_surface, "BUILDING IMPACT COMPARISON",
+                small_font, GREEN, 0, content_y, panel_width
+            )
+            content_y += 8
+
+            # Calculate the current balances from projected balances
+            before_energy = after["energy_surplus"] - changes["energy"]
+            before_water = after["water_surplus"] + changes["water_demand"]
+
+            content_y = draw_wrapped_text(
+                content_surface,
+                "CURRENT  ->  PROJECTED",
+                small_font, YELLOW, 0, content_y, panel_width
+            )
+
+            comparisons = [
+                ("Energy", before_energy, after["energy_surplus"]),
+                ("Water", before_water, after["water_surplus"])
+            ]
+
+            for label, before, projected in comparisons:
+                color = GREEN if projected >= 0 else RED
+                content_y = draw_wrapped_text(
+                    content_surface,
+                    f"{label}: {before} -> {projected}",
+                    small_font, color, 0, content_y, panel_width
+                )
+
+            content_y += 8
+            content_y = draw_wrapped_text(
+                content_surface, "OTHER BUILDING EFFECTS",
+                small_font, GREEN, 0, content_y, panel_width
+            )
+
+            for label, value in [
+                ("Population", changes["population"]),
+                ("Pollution", changes["pollution"]),
+                ("Jobs", changes["jobs"]),
+                ("Water demand", changes["water_demand"])
+            ]:
+                sign = "+" if value > 0 else ""
+                color = RED if (
+                    (label == "Pollution" and value > 0)
+                    or (label == "Water demand" and value > 0)
+                    or (label == "Population" and value < 0)
+                    or (label == "Jobs" and value < 0)
+                ) else GREEN
+
+                content_y = draw_wrapped_text(
+                    content_surface,
+                    f"{label}: {sign}{value}",
+                    small_font, color, 0, content_y, panel_width
+                )
+            content_y += 8
+
             for warning in scenario["warnings"]:
                 content_y = draw_wrapped_text(content_surface, "WARNING: " + warning, small_font, RED, 0, content_y, panel_width)
             content_y += 8
