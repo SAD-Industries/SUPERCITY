@@ -9,13 +9,11 @@ from population_ai import analyze_city
 pygame.init()
 
 # Window Configuration
-WINDOWED_SIZE = (1000, 700)
-fullscreen = False
+WIDTH = 1000
+HEIGHT = 700
 
-screen = pygame.display.set_mode(WINDOWED_SIZE)
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
 pygame.display.set_caption("SUPERCITY")
-
-WIDTH, HEIGHT = screen.get_size()
 
 # FPS Stabilization
 clock = pygame.time.Clock()
@@ -134,6 +132,10 @@ ai_busy = False
 ai_last_request = 0
 
 ai_lock = threading.Lock()
+
+# AI Scrolling
+ai_scroll = 0
+AI_SCROLL_SPEED = 40
 
 
 # Responsive Layout
@@ -278,8 +280,7 @@ def draw_wrapped_text(
     color,
     x,
     y,
-    max_width,
-    max_height
+    max_width
 ):
 
     words = str(message).split()
@@ -294,7 +295,6 @@ def draw_wrapped_text(
         )
 
         if font.size(test_line)[0] <= max_width:
-
             current_line = test_line
 
         else:
@@ -307,10 +307,9 @@ def draw_wrapped_text(
     if current_line:
         lines.append(current_line)
 
-    line_height = font.get_linesize() + 2
-    max_lines = max(1, max_height // line_height)
+    line_height = font.get_linesize() + 3
 
-    for line in lines[:max_lines]:
+    for line in lines:
 
         rendered = font.render(line, True, color)
         surface.blit(rendered, (x, y))
@@ -373,29 +372,6 @@ def request_population_ai(city_stats):
     return True
 
 
-# Fullscreen Toggle
-def toggle_fullscreen():
-
-    global screen, fullscreen
-
-    fullscreen = not fullscreen
-
-    if fullscreen:
-
-        screen = pygame.display.set_mode(
-            (0, 0),
-            pygame.FULLSCREEN
-        )
-
-    else:
-
-        screen = pygame.display.set_mode(
-            WINDOWED_SIZE
-        )
-
-    pygame.display.set_caption("SUPERCITY")
-
-
 # Main Loop
 running = True
 
@@ -406,60 +382,73 @@ while running:
     for event in pygame.event.get():
 
         if event.type == pygame.QUIT:
-
             running = False
 
-        if event.type == pygame.KEYDOWN:
+        # Mouse Wheel Scrolling
+        if event.type == pygame.MOUSEWHEEL and game_state == "game":
 
-            if event.key == pygame.K_f:
+            grid_x, grid_y, tile_size, ai_panel = get_game_layout()
 
-                toggle_fullscreen()
+            if ai_panel.collidepoint(pygame.mouse.get_pos()):
 
-            elif event.key == pygame.K_ESCAPE and fullscreen:
+                ai_scroll -= event.y * AI_SCROLL_SPEED
 
-                toggle_fullscreen()
+                ai_scroll = max(0, ai_scroll)
 
-            elif game_state == "game":
+        # Keyboard Controls
+        if event.type == pygame.KEYDOWN and game_state == "game":
 
-                if event.key == pygame.K_r:
+            grid_x, grid_y, tile_size, ai_panel = get_game_layout()
 
-                    if request_population_ai(
-                        get_city_statistics()
-                    ):
+            mouse_over_ai = ai_panel.collidepoint(
+                pygame.mouse.get_pos()
+            )
 
-                        ai_last_request = time.monotonic()
+            if event.key == pygame.K_PAGEUP and mouse_over_ai:
+                ai_scroll = max(0, ai_scroll - 150)
 
-                        print(
-                            "Population AI refresh requested!"
-                        )
+            elif event.key == pygame.K_PAGEDOWN and mouse_over_ai:
+                ai_scroll += 150
 
-                    else:
+            elif event.key == pygame.K_UP and mouse_over_ai:
+                ai_scroll = max(0, ai_scroll - 50)
 
-                        print(
-                            "Population AI is already analyzing."
-                        )
+            elif event.key == pygame.K_DOWN and mouse_over_ai:
+                ai_scroll += 50
 
-                elif event.key == pygame.K_1:
-                    selected_building = "House"
+            elif event.key == pygame.K_r:
 
-                elif event.key == pygame.K_2:
-                    selected_building = "Park"
+                if request_population_ai(get_city_statistics()):
 
-                elif event.key == pygame.K_3:
-                    selected_building = "Factory"
+                    ai_last_request = time.monotonic()
+                    ai_scroll = 0
+                    print("Population AI refresh requested!")
 
-                elif event.key == pygame.K_4:
-                    selected_building = "Solar Farm"
+                else:
+                    print("Population AI is already analyzing.")
 
-                elif event.key == pygame.K_5:
-                    selected_building = "Road"
+            elif event.key == pygame.K_1:
+                selected_building = "House"
 
-                elif event.key == pygame.K_6:
-                    selected_building = "Supermarket"
+            elif event.key == pygame.K_2:
+                selected_building = "Park"
 
-                elif event.key == pygame.K_0:
-                    selected_building = "Delete"
+            elif event.key == pygame.K_3:
+                selected_building = "Factory"
 
+            elif event.key == pygame.K_4:
+                selected_building = "Solar Farm"
+
+            elif event.key == pygame.K_5:
+                selected_building = "Road"
+
+            elif event.key == pygame.K_6:
+                selected_building = "Supermarket"
+
+            elif event.key == pygame.K_0:
+                selected_building = "Delete"
+
+        # Mouse Clicks
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
 
             if game_state == "menu":
@@ -517,9 +506,7 @@ while running:
 
                         map_size = size
 
-                        GRID_COLS, GRID_ROWS, TILE_SIZE = (
-                            MAP_SIZES[size]
-                        )
+                        GRID_COLS, GRID_ROWS, TILE_SIZE = MAP_SIZES[size]
 
                         city_grid = [
                             [None for col in range(GRID_COLS)]
@@ -534,9 +521,9 @@ while running:
                         last_tax_time = pygame.time.get_ticks()
 
                         selected_building = "House"
+                        ai_scroll = 0
 
                         with ai_lock:
-
                             ai_result = None
                             ai_error = None
 
@@ -548,11 +535,13 @@ while running:
 
             elif game_state == "game":
 
-                grid_x, grid_y, tile_size, ai_panel = (
-                    get_game_layout()
-                )
+                grid_x, grid_y, tile_size, ai_panel = get_game_layout()
 
                 mouse_x, mouse_y = event.pos
+
+                # Ignore clicks inside the AI report
+                if ai_panel.collidepoint(event.pos):
+                    continue
 
                 col = (mouse_x - grid_x) // tile_size
                 row = (mouse_y - grid_y) // tile_size
@@ -575,7 +564,6 @@ while running:
                             building = buildings[existing_building]
 
                             if game_mode == "normal":
-
                                 money += building["cost"] // 2
 
                             population -= building["population"]
@@ -593,7 +581,6 @@ while running:
                             city_grid[row][col] = selected_building
 
                             if game_mode == "normal":
-
                                 money -= cost
 
                             population += building["population"]
@@ -612,26 +599,17 @@ while running:
     unemployed = max(0, population - employed)
 
     if population > 0:
-
-        employment_rate = (
-            employed / population
-        ) * 100
-
+        employment_rate = (employed / population) * 100
     else:
-
         employment_rate = 0
 
     # Tax Collection
     current_time = pygame.time.get_ticks()
 
-    if (
-        game_state == "game"
-        and current_time - last_tax_time >= TAX_INTERVAL
-    ):
+    if game_state == "game" and current_time - last_tax_time >= TAX_INTERVAL:
 
         supermarket_count = sum(
-            row.count("Supermarket")
-            for row in city_grid
+            row.count("Supermarket") for row in city_grid
         )
 
         customers = min(
@@ -642,7 +620,6 @@ while running:
         tax_collected = customers * TAX_PER_CUSTOMER
 
         if game_mode == "normal":
-
             money += tax_collected
 
         last_tax_time = current_time
@@ -652,15 +629,11 @@ while running:
 
         current_ai_time = time.monotonic()
 
-        if (
-            current_ai_time - ai_last_request
-            >= AI_UPDATE_INTERVAL
-        ):
+        if current_ai_time - ai_last_request >= AI_UPDATE_INTERVAL:
 
             city_stats = get_city_statistics()
 
             if request_population_ai(city_stats):
-
                 ai_last_request = current_ai_time
 
     # Screen Background
@@ -669,11 +642,7 @@ while running:
     # Main Menu
     if game_state == "menu":
 
-        title = title_font.render(
-            "SUPERCITY",
-            True,
-            WHITE
-        )
+        title = title_font.render("SUPERCITY", True, WHITE)
 
         subtitle = subtitle_font.render(
             "BUILD SMART. LIVE GREEN.",
@@ -687,39 +656,25 @@ while running:
             MUTED
         )
 
-        screen.blit(
-            title,
-            (
-                WIDTH // 2 - title.get_width() // 2,
-                HEIGHT // 2 - 160
-            )
-        )
+        screen.blit(title, (
+            WIDTH // 2 - title.get_width() // 2,
+            HEIGHT // 2 - 160
+        ))
 
-        screen.blit(
-            subtitle,
-            (
-                WIDTH // 2 - subtitle.get_width() // 2,
-                HEIGHT // 2 - 75
-            )
-        )
+        screen.blit(subtitle, (
+            WIDTH // 2 - subtitle.get_width() // 2,
+            HEIGHT // 2 - 75
+        ))
 
-        screen.blit(
-            tagline,
-            (
-                WIDTH // 2 - tagline.get_width() // 2,
-                HEIGHT // 2 - 25
-            )
-        )
+        screen.blit(tagline, (
+            WIDTH // 2 - tagline.get_width() // 2,
+            HEIGHT // 2 - 25
+        ))
 
         pygame.draw.rect(
             screen,
             GREEN,
-            (
-                WIDTH // 2 - 150,
-                HEIGHT // 2 + 35,
-                300,
-                4
-            ),
+            (WIDTH // 2 - 150, HEIGHT // 2 + 35, 300, 4),
             border_radius=2
         )
 
@@ -750,13 +705,10 @@ while running:
             BACKGROUND
         )
 
-        screen.blit(
-            normal_text,
-            (
-                normal_button.centerx - normal_text.get_width() // 2,
-                normal_button.centery - normal_text.get_height() // 2
-            )
-        )
+        screen.blit(normal_text, (
+            normal_button.centerx - normal_text.get_width() // 2,
+            normal_button.centery - normal_text.get_height() // 2
+        ))
 
         pygame.draw.rect(
             screen,
@@ -771,27 +723,10 @@ while running:
             WHITE
         )
 
-        screen.blit(
-            free_text,
-            (
-                free_button.centerx - free_text.get_width() // 2,
-                free_button.centery - free_text.get_height() // 2
-            )
-        )
-
-        fullscreen_text = small_font.render(
-            "Press F to toggle fullscreen",
-            True,
-            MUTED
-        )
-
-        screen.blit(
-            fullscreen_text,
-            (
-                WIDTH // 2 - fullscreen_text.get_width() // 2,
-                HEIGHT - 45
-            )
-        )
+        screen.blit(free_text, (
+            free_button.centerx - free_text.get_width() // 2,
+            free_button.centery - free_text.get_height() // 2
+        ))
 
     # Map Size Menu
     elif game_state == "size":
@@ -802,13 +737,10 @@ while running:
             WHITE
         )
 
-        screen.blit(
-            title,
-            (
-                WIDTH // 2 - title.get_width() // 2,
-                HEIGHT // 2 - 130
-            )
-        )
+        screen.blit(title, (
+            WIDTH // 2 - title.get_width() // 2,
+            HEIGHT // 2 - 130
+        ))
 
         subtitle = subtitle_font.render(
             "How big will your city be?",
@@ -816,13 +748,10 @@ while running:
             GREEN
         )
 
-        screen.blit(
-            subtitle,
-            (
-                WIDTH // 2 - subtitle.get_width() // 2,
-                HEIGHT // 2 - 35
-            )
-        )
+        screen.blit(subtitle, (
+            WIDTH // 2 - subtitle.get_width() // 2,
+            HEIGHT // 2 - 35
+        ))
 
         size_buttons = {
             "Small": pygame.Rect(
@@ -860,34 +789,15 @@ while running:
                 WHITE
             )
 
-            screen.blit(
-                size_text,
-                (
-                    button.centerx - size_text.get_width() // 2,
-                    button.centery - size_text.get_height() // 2
-                )
-            )
-
-        fullscreen_text = small_font.render(
-            "Press F to toggle fullscreen",
-            True,
-            MUTED
-        )
-
-        screen.blit(
-            fullscreen_text,
-            (
-                WIDTH // 2 - fullscreen_text.get_width() // 2,
-                HEIGHT - 45
-            )
-        )
+            screen.blit(size_text, (
+                button.centerx - size_text.get_width() // 2,
+                button.centery - size_text.get_height() // 2
+            ))
 
     # Main Game
     elif game_state == "game":
 
-        grid_x, grid_y, tile_size, ai_panel = (
-            get_game_layout()
-        )
+        grid_x, grid_y, tile_size, ai_panel = get_game_layout()
 
         energy_stats = get_energy_statistics()
 
@@ -1013,7 +923,7 @@ while running:
             GREEN
         )
 
-        screen.blit(renewable_text, (750, 175))
+        screen.blit(renewable_text, (510, 195))
 
         # AI Population Report
         pygame.draw.rect(
@@ -1024,7 +934,7 @@ while running:
         )
 
         panel_x = ai_panel.x + 12
-        panel_width = ai_panel.width - 24
+        panel_width = ai_panel.width - 28
 
         ai_title = subtitle_font.render(
             "POPULATION AI",
@@ -1034,14 +944,22 @@ while running:
 
         screen.blit(
             ai_title,
-            (panel_x, ai_panel.y + 15)
+            (panel_x, ai_panel.y + 12)
         )
 
         with ai_lock:
-
             current_ai_result = ai_result
             current_ai_error = ai_error
             current_ai_busy = ai_busy
+
+        # Create a large surface for the complete report
+        content_surface = pygame.Surface(
+            (panel_width, 3000)
+        )
+
+        content_surface.fill(PANEL)
+
+        content_y = 5
 
         if current_ai_result is not None:
 
@@ -1051,10 +969,12 @@ while running:
                 GREEN
             )
 
-            screen.blit(
+            content_surface.blit(
                 mood_text,
-                (panel_x, ai_panel.y + 55)
+                (0, content_y)
             )
+
+            content_y += 28
 
             score_text = small_font.render(
                 f"Satisfaction: {current_ai_result['satisfaction']}%",
@@ -1062,10 +982,12 @@ while running:
                 WHITE
             )
 
-            screen.blit(
+            content_surface.blit(
                 score_text,
-                (panel_x, ai_panel.y + 80)
+                (0, content_y)
             )
+
+            content_y += 35
 
             feedback_title = small_font.render(
                 "Population feedback:",
@@ -1073,23 +995,24 @@ while running:
                 GREEN
             )
 
-            screen.blit(
+            content_surface.blit(
                 feedback_title,
-                (panel_x, ai_panel.y + 115)
+                (0, content_y)
             )
 
-            next_y = draw_wrapped_text(
-                screen,
+            content_y += 27
+
+            content_y = draw_wrapped_text(
+                content_surface,
                 current_ai_result["explanation"],
                 small_font,
                 WHITE,
-                panel_x,
-                ai_panel.y + 140,
-                panel_width,
-                100
+                0,
+                content_y,
+                panel_width
             )
 
-            suggestion_title_y = next_y + 10
+            content_y += 20
 
             suggestion_title = small_font.render(
                 "AI Suggestion:",
@@ -1097,72 +1020,140 @@ while running:
                 GREEN
             )
 
-            screen.blit(
+            content_surface.blit(
                 suggestion_title,
-                (panel_x, suggestion_title_y)
+                (0, content_y)
             )
 
-            suggestion_y = suggestion_title_y + 25
+            content_y += 27
 
-            refresh_y = ai_panel.bottom - 30
-
-            suggestion_height = max(
-                1,
-                refresh_y - suggestion_y - 10
-            )
-
-            draw_wrapped_text(
-                screen,
+            content_y = draw_wrapped_text(
+                content_surface,
                 current_ai_result["suggestion"],
                 small_font,
                 WHITE,
-                panel_x,
-                suggestion_y,
-                panel_width,
-                suggestion_height
+                0,
+                content_y,
+                panel_width
             )
 
         elif current_ai_busy:
 
-            draw_wrapped_text(
-                screen,
+            content_y = draw_wrapped_text(
+                content_surface,
                 "Analyzing population...",
                 small_font,
                 WHITE,
-                panel_x,
-                ai_panel.y + 65,
-                panel_width,
-                100
+                0,
+                content_y,
+                panel_width
             )
 
         elif current_ai_error:
 
-            draw_wrapped_text(
-                screen,
+            content_y = draw_wrapped_text(
+                content_surface,
                 "AI connection failed. Press R to retry.",
                 small_font,
                 RED,
-                panel_x,
-                ai_panel.y + 65,
-                panel_width,
-                120
+                0,
+                content_y,
+                panel_width
             )
 
         else:
 
-            draw_wrapped_text(
-                screen,
+            content_y = draw_wrapped_text(
+                content_surface,
                 "Waiting for analysis...",
                 small_font,
                 MUTED,
-                panel_x,
-                ai_panel.y + 65,
-                panel_width,
-                100
+                0,
+                content_y,
+                panel_width
             )
 
+        # Calculate the scrolling area
+        viewport_top = ai_panel.y + 48
+        viewport_bottom = ai_panel.bottom - 40
+        viewport_height = viewport_bottom - viewport_top
+
+        content_height = content_y + 10
+
+        max_scroll = max(
+            0,
+            content_height - viewport_height
+        )
+
+        ai_scroll = max(
+            0,
+            min(ai_scroll, max_scroll)
+        )
+
+        # Show only the visible part of the report
+        report_view = pygame.Rect(
+            panel_x,
+            viewport_top,
+            panel_width,
+            viewport_height
+        )
+
+        screen.set_clip(report_view)
+
+        screen.blit(
+            content_surface,
+            (panel_x, viewport_top - ai_scroll)
+        )
+
+        screen.set_clip(None)
+
+        # Scrollbar
+        if max_scroll > 0:
+
+            scrollbar_x = ai_panel.right - 9
+
+            pygame.draw.rect(
+                screen,
+                MUTED,
+                (
+                    scrollbar_x,
+                    viewport_top,
+                    4,
+                    viewport_height
+                ),
+                border_radius=3
+            )
+
+            thumb_height = max(
+                25,
+                int(
+                    viewport_height
+                    * viewport_height
+                    / content_height
+                )
+            )
+
+            thumb_y = viewport_top + int(
+                (viewport_height - thumb_height)
+                * ai_scroll
+                / max_scroll
+            )
+
+            pygame.draw.rect(
+                screen,
+                GREEN,
+                (
+                    scrollbar_x,
+                    thumb_y,
+                    4,
+                    thumb_height
+                ),
+                border_radius=3
+            )
+
+        # AI Panel Instructions
         refresh_text = small_font.render(
-            "Press R to refresh",
+            "Scroll / Page Up / Down",
             True,
             MUTED
         )
@@ -1171,7 +1162,7 @@ while running:
             refresh_text,
             (
                 panel_x,
-                ai_panel.bottom - 25
+                ai_panel.bottom - 27
             )
         )
 
@@ -1214,37 +1205,26 @@ while running:
         controls_y = HEIGHT - 85
 
         controls_1 = small_font.render(
-            "1 House | 2 Park | 3 Factory | 4 Solar Farm",
+            "1: House ($150) | 2: Park ($100) | 3: Factory ($300)",
             True,
             WHITE
         )
 
         controls_2 = small_font.render(
-            "5 Road | 6 Supermarket | 0 Delete",
+            "4: Solar Farm ($250) | 5: Road ($25) | 6: Supermarket ($250)",
             True,
             WHITE
         )
 
         controls_3 = small_font.render(
-            f"Selected: {selected_building}   |   F Fullscreen",
+            "0: Delete (50% refund) | R: Refresh AI",
             True,
             GREEN
         )
 
-        screen.blit(
-            controls_1,
-            (30, controls_y)
-        )
-
-        screen.blit(
-            controls_2,
-            (30, controls_y + 25)
-        )
-
-        screen.blit(
-            controls_3,
-            (30, controls_y + 50)
-        )
+        screen.blit(controls_1, (30, controls_y))
+        screen.blit(controls_2, (30, controls_y + 25))
+        screen.blit(controls_3, (30, controls_y + 50))
 
     pygame.display.flip()
     clock.tick(FPS)
